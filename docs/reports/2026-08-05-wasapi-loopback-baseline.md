@@ -67,4 +67,4 @@ probe_exit=0
 
 ## Вывод
 
-На целевом ПК подтверждён рабочий event-driven WASAPI shared-mode loopback с реальными пакетами. Следующий M3-шаг — перенести этот проверенный жизненный цикл в `audio_engine`, перейти на `IAudioClient3` для явного управления engine period и добавить безопасный сбор packet cadence/latency без сохранения содержимого.
+На целевом ПК подтверждён рабочий event-driven WASAPI shared-mode loopback с реальными пакетами. Проверенный жизненный цикл перенесён в `audio_engine` и переведён на `IAudioClient3` в следующем отчёте: [AudioEngine и IAudioClient3](2026-08-05-audio-engine-iaudioclient3.md).

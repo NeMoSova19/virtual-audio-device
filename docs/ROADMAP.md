@@ -40,8 +40,8 @@ Roadmap описывает порядок снижения технически�
 ## M3 — WASAPI loopback и диагностика
 
 - [x] Снять реальный baseline default render endpoint и event-driven loopback отдельным probe.
-- [ ] Открыть loopback endpoint через `IAudioClient3`.
-- [ ] Реализовать event-driven capture.
+- [x] Открыть loopback endpoint через `IAudioClient3`.
+- [x] Реализовать event-driven capture для ограниченного baseline-прогона.
 - [ ] Обработать silence, discontinuity и format changes.
 - [ ] Добавить realtime-safe метрики и кольцевой диагностический журнал.
 - [ ] Измерить фактический packet cadence и базовую latency.

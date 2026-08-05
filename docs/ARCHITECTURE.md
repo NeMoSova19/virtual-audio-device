@@ -53,6 +53,8 @@ User-mode библиотека реального времени:
 
 Realtime callback не выполняет файловый I/O, не ждёт mutex и не выделяет память в штатном режиме.
 
+Первый реализованный M3-срез находится в статической библиотеке `VirtualAudioEngine`. Публичный API не раскрывает COM-интерфейсы: он возвращает значения endpoint/format/period/metrics. Реализация активирует `IAudioClient3`, сохраняет текущую периодичность Windows Audio Engine, поднимает event-driven shared-mode render/loopback пару и полностью вычитывает capture packets. Пока это ограниченный по времени baseline с бесшумным render-потоком; постоянная realtime-сессия и bounded queues ещё не подключены.
+
 ### VirtualAudioApp
 
 Qt 6 Widgets приложение в пользовательской сессии:

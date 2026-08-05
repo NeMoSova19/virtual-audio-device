@@ -67,6 +67,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "Device lifecycle tests failed with exit code $LASTEXITCODE."
 }
 
+$audioEngineTests = Join-Path $repositoryRoot "out\$Configuration\x64\AudioEngineTests.exe"
+& $audioEngineTests
+if ($LASTEXITCODE -ne 0) {
+    throw "Audio engine tests failed with exit code $LASTEXITCODE."
+}
+
 $serviceProbe = Join-Path $repositoryRoot "out\$Configuration\x64\ServiceIpcProbe.exe"
 & $serviceProbe enable
 if ($LASTEXITCODE -ne 65) {

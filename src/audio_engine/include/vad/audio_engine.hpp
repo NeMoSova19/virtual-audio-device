@@ -1,0 +1,71 @@
+#pragma once
+
+#include <Windows.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace vad::audio {
+
+inline constexpr std::uint32_t minimum_probe_duration_ms = 1;
+inline constexpr std::uint32_t maximum_probe_duration_ms = 60'000;
+
+struct AudioFormat final {
+    std::uint16_t channels{0};
+    std::uint32_t sample_rate{0};
+    std::uint16_t bits_per_sample{0};
+    std::uint16_t valid_bits_per_sample{0};
+    std::uint16_t block_align{0};
+    bool ieee_float{false};
+};
+
+struct RenderEndpoint final {
+    std::wstring id;
+    std::wstring name;
+    bool is_default{false};
+};
+
+struct FormatSupport final {
+    HRESULT result{E_PENDING};
+    bool exact{false};
+    bool has_closest{false};
+    AudioFormat closest;
+};
+
+struct EnginePeriod final {
+    std::uint32_t default_frames{0};
+    std::uint32_t fundamental_frames{0};
+    std::uint32_t minimum_frames{0};
+    std::uint32_t maximum_frames{0};
+    std::uint32_t current_frames{0};
+    std::uint32_t selected_frames{0};
+};
+
+struct LoopbackMetrics final {
+    std::uint32_t duration_ms{0};
+    std::uint32_t buffer_frames{0};
+    std::uint64_t packets{0};
+    std::uint64_t frames{0};
+    std::uint64_t silent_frames{0};
+    std::uint64_t startup_discontinuities{0};
+    std::uint64_t runtime_discontinuities{0};
+    std::uint64_t timestamp_errors{0};
+};
+
+struct BaselineReport final {
+    std::vector<RenderEndpoint> active_endpoints;
+    RenderEndpoint selected_endpoint;
+    AudioFormat mix_format;
+    FormatSupport target_96k_float;
+    EnginePeriod engine_period;
+    LoopbackMetrics loopback;
+};
+
+[[nodiscard]] HRESULT run_default_loopback_baseline(
+    std::uint32_t duration_ms,
+    BaselineReport& report) noexcept;
+
+[[nodiscard]] bool loopback_is_stable(const LoopbackMetrics& metrics) noexcept;
+
+}  // namespace vad::audio
