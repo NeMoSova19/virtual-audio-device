@@ -31,6 +31,7 @@ Roadmap описывает порядок снижения технически�
 - [x] Создать компилируемый каркас Windows-службы.
 - [x] Реализовать `SwDeviceCreate` и контролируемое закрытие `HSWDEVICE`.
 - [x] Добавить версионированный IPC и ограничения доступа.
+- [x] Проверить реальный SCM, непривилегированный IPC `status` и состояние Qt GUI.
 - [ ] Завершить политику обработки тайм-аута, сбоя GUI и остановки службы.
 - [ ] Получать уведомления `IMMNotificationClient` о готовности endpoint.
 
@@ -38,6 +39,7 @@ Roadmap описывает порядок снижения технически�
 
 ## M3 — WASAPI loopback и диагностика
 
+- [x] Снять реальный baseline default render endpoint и event-driven loopback отдельным probe.
 - [ ] Открыть loopback endpoint через `IAudioClient3`.
 - [ ] Реализовать event-driven capture.
 - [ ] Обработать silence, discontinuity и format changes.

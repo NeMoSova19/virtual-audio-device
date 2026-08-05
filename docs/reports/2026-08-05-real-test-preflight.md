@@ -41,12 +41,12 @@ Microsoft указывает, что test-signed пакет требует ко�
 - PowerShell AST parse для `manage-service.ps1`: PASS.
 - Не-elevated запуск admin-скрипта: заблокирован `#Requires -RunAsAdministrator`.
 
-## Следующее ручное действие
+## Ручной шаг — выполнен
 
-В elevated PowerShell из корня репозитория выполнить:
+Служба установлена пользователем из elevated PowerShell:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\manage-service.ps1 -Action Install
 ```
 
-После этого Codex запустит непривилегированный `ServiceIpcProbe status`, проверит GUI и соберёт SCM diagnostics. Команда `enable` до отдельного согласования не выполняется.
+Реальный непривилегированный `ServiceIpcProbe status`, GUI и SCM diagnostics прошли успешно. Результаты находятся в отчёте [Реальный SCM/IPC/GUI-тест](2026-08-05-real-scm-ipc.md). Команда `enable` не выполнялась.

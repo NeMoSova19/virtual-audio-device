@@ -11,7 +11,7 @@
 </div>
 
 > [!IMPORTANT]
-> Минимальный WaveRT-драйвер M1 уже собирается. В M2 готовы каркас Windows-службы, управляемый жизненный цикл endpoint и защищённый локальный IPC для команд `status`, `enable` и `disable`. Qt-клиент управляет этим контрактом без блокировки интерфейса и продолжает работу через Windows system tray. Драйвер и служба ещё не устанавливались на целевой ПК.
+> Минимальный WaveRT-драйвер M1 уже собирается. В M2 готовы каркас Windows-службы, управляемый жизненный цикл endpoint и защищённый локальный IPC для команд `status`, `enable` и `disable`. Qt-клиент управляет этим контрактом без блокировки интерфейса и продолжает работу через Windows system tray. User-mode служба установлена на целевом ПК и прошла реальный SCM/IPC/GUI-тест; драйвер и PnP-устройство пока не устанавливались.
 
 ## Задача проекта
 
@@ -164,6 +164,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\manage-service
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\manage-service.ps1 -Action Uninstall
 ```
+
+### Реальный WASAPI baseline
+
+Без прав администратора и без изменения выбранного устройства Windows:
+
+```powershell
+.\out\Release\x64\WasapiLoopbackProbe.exe --duration-ms=10000
+```
+
+Probe перечисляет активные render endpoint, проверяет stereo 96 кГц Float32 и на десять секунд открывает shared-mode loopback текущего default endpoint. Для гарантированного потока пакетов параллельно отправляется только WASAPI silence; звук не воспроизводится и файл не создаётся.
 
 Отдельная сборка драйверного пакета без Qt:
 

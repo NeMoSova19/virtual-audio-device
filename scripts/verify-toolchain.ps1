@@ -79,4 +79,4 @@ if ($LASTEXITCODE -ne 1063) {
     throw "Direct service launch returned $LASTEXITCODE instead of ERROR_FAILED_SERVICE_CONTROLLER_CONNECT (1063)."
 }
 
-Write-Host "MSVC v145, Windows SDK/WDK 28000, Qt 6.10.3 and lifecycle/IPC/GUI/probe targets are ready."
+Write-Host "MSVC v145, Windows SDK/WDK 28000, Qt 6.10.3 and lifecycle/IPC/GUI/WASAPI probe targets are ready."
