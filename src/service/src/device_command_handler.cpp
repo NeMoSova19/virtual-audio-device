@@ -14,6 +14,9 @@ ipc::Response DeviceCommandHandler::handle(const ipc::Request& request) noexcept
 
     switch (static_cast<ipc::Command>(request.command)) {
     case ipc::Command::status:
+        if (software_device_.state() == DeviceState::faulted) {
+            result = software_device_.last_error();
+        }
         break;
     case ipc::Command::enable:
         result = software_device_.start(15'000, cancellation_event_);

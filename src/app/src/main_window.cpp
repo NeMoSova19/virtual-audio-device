@@ -23,6 +23,7 @@
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
 
+#include <vad/errors.hpp>
 #include <vad/product.hpp>
 
 namespace vad::app {
@@ -549,7 +550,7 @@ void MainWindow::apply_device_state(const DeviceState state) {
         dot_color = QStringLiteral("#38cf82");
         status_title_->setText(QStringLiteral("Устройство включено"));
         status_detail_->setText(QStringLiteral(
-            "Software device активно. Готовность аудио endpoint будет проверяться отдельным уведомлением Windows."));
+            "Virtual Headphones подтверждено Windows как активное устройство вывода звука."));
         enable_button_->setEnabled(false);
         disable_button_->setEnabled(!busy_);
         break;
@@ -593,6 +594,7 @@ void MainWindow::show_transport_error(const HRESULT result) {
 
 void MainWindow::show_protocol_error(const ipc::Response& response) {
     const auto status = static_cast<ipc::Status>(response.status);
+    const auto native_error = static_cast<HRESULT>(response.native_error);
     QString message;
     switch (status) {
     case ipc::Status::invalid_request:
@@ -611,7 +613,19 @@ void MainWindow::show_protocol_error(const ipc::Response& response) {
         disable_button_->setEnabled(false);
         break;
     case ipc::Status::device_error:
-        message = QStringLiteral("Windows не смогла изменить состояние устройства.");
+        if (native_error == errors::audio_endpoint_not_ready) {
+            status_title_->setText(QStringLiteral("Аудиодрайвер не готов"));
+            status_detail_->setText(QStringLiteral(
+                "PnP-узел был создан, но Virtual Headphones не появилось среди активных устройств вывода. "
+                "Нужен доверенно подписанный пакет WaveRT-драйвера; после его установки можно повторить включение."));
+            message = QStringLiteral(
+                "Virtual Headphones не создано: Windows не загрузила аудиодрайвер.");
+            update_tray_appearance(
+                QColor{QStringLiteral("#f05d72")},
+                QStringLiteral("Аудиодрайвер не готов"));
+        } else {
+            message = QStringLiteral("Windows не смогла изменить состояние устройства.");
+        }
         break;
     case ipc::Status::service_stopping:
         message = QStringLiteral("Служба завершает работу. Повторите запрос после её запуска.");
@@ -627,7 +641,6 @@ void MainWindow::show_protocol_error(const ipc::Response& response) {
         return;
     }
 
-    const auto native_error = static_cast<HRESULT>(response.native_error);
     if (FAILED(native_error)) {
         message += QStringLiteral("\n") + format_hresult(native_error);
     }

@@ -1,5 +1,6 @@
 #include "software_device.hpp"
 
+#include <vad/errors.hpp>
 #include <vad/product.hpp>
 
 namespace vad::service {
@@ -19,6 +20,8 @@ SoftwareDevice::~SoftwareDevice() {
 HRESULT SoftwareDevice::start(
     const DWORD timeout_ms,
     const HANDLE cancellation_event) noexcept {
+    const ULONGLONG started_at = GetTickCount64();
+
     {
         const std::scoped_lock lock{mutex_};
 
@@ -40,6 +43,7 @@ HRESULT SoftwareDevice::start(
 
         ResetEvent(creation_event_);
         create_result_ = E_PENDING;
+        last_error_ = S_OK;
         device_instance_id_.clear();
     }
 
@@ -68,6 +72,7 @@ HRESULT SoftwareDevice::start(
     if (FAILED(start_result)) {
         const std::scoped_lock lock{mutex_};
         create_result_ = start_result;
+        last_error_ = start_result;
         static_cast<void>(lifecycle_.apply(DeviceEvent::creation_failed));
         return start_result;
     }
@@ -93,6 +98,10 @@ HRESULT SoftwareDevice::start(
             const std::scoped_lock lock{mutex_};
             completed_result = create_result_;
             if (FAILED(completed_result)) {
+                last_error_ = completed_result;
+                if (lifecycle_.state() == DeviceState::creating) {
+                    static_cast<void>(lifecycle_.apply(DeviceEvent::creation_failed));
+                }
                 failed_device = device_;
                 device_ = nullptr;
                 device_instance_id_.clear();
@@ -102,7 +111,63 @@ HRESULT SoftwareDevice::start(
         if (failed_device != nullptr) {
             SwDeviceClose(failed_device);
         }
-        return completed_result;
+        if (FAILED(completed_result)) {
+            return completed_result;
+        }
+
+        DWORD remaining_timeout_ms = 0;
+        if (timeout_ms == INFINITE) {
+            remaining_timeout_ms = INFINITE;
+        } else {
+            const ULONGLONG elapsed = GetTickCount64() - started_at;
+            if (elapsed < timeout_ms) {
+                remaining_timeout_ms = timeout_ms - static_cast<DWORD>(elapsed);
+            }
+        }
+
+        const HRESULT endpoint_result = remaining_timeout_ms == 0
+            ? errors::audio_endpoint_not_ready
+            : endpoint_readiness_.wait_for_active_render_endpoint(
+                  product::device_description.data(),
+                  remaining_timeout_ms,
+                  cancellation_event);
+
+        if (HRESULT_CODE(endpoint_result) == ERROR_CANCELLED) {
+            static_cast<void>(stop());
+            return endpoint_result;
+        }
+
+        HRESULT final_result = endpoint_result;
+        HSWDEVICE unready_device = nullptr;
+        {
+            const std::scoped_lock lock{mutex_};
+            create_result_ = endpoint_result;
+            if (SUCCEEDED(endpoint_result)) {
+                if (lifecycle_.apply(DeviceEvent::creation_succeeded)) {
+                    last_error_ = S_OK;
+                } else {
+                    final_result = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+                    create_result_ = final_result;
+                    last_error_ = final_result;
+                    unready_device = device_;
+                    device_ = nullptr;
+                    device_instance_id_.clear();
+                }
+            } else {
+                last_error_ = endpoint_result;
+                if (lifecycle_.state() == DeviceState::creating) {
+                    static_cast<void>(lifecycle_.apply(DeviceEvent::creation_failed));
+                }
+                unready_device = device_;
+                device_ = nullptr;
+                device_instance_id_.clear();
+            }
+        }
+
+        if (unready_device != nullptr) {
+            SwDeviceClose(unready_device);
+        }
+        return final_result;
     }
 
     HRESULT wait_error = E_FAIL;
@@ -145,6 +210,7 @@ HRESULT SoftwareDevice::stop() noexcept {
         const std::scoped_lock lock{mutex_};
         device_instance_id_.clear();
         create_result_ = E_PENDING;
+        last_error_ = S_OK;
         if (!lifecycle_.apply(DeviceEvent::removal_completed)) {
             return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
         }
@@ -156,6 +222,11 @@ HRESULT SoftwareDevice::stop() noexcept {
 DeviceState SoftwareDevice::state() const noexcept {
     const std::scoped_lock lock{mutex_};
     return lifecycle_.state();
+}
+
+HRESULT SoftwareDevice::last_error() const noexcept {
+    const std::scoped_lock lock{mutex_};
+    return last_error_;
 }
 
 std::wstring SoftwareDevice::device_instance_id() const {
@@ -180,10 +251,12 @@ void SoftwareDevice::on_created(
     const HSWDEVICE device,
     const HRESULT create_result,
     const PCWSTR device_instance_id) noexcept {
+    UNREFERENCED_PARAMETER(device);
     const std::scoped_lock lock{mutex_};
 
-    if (device_ == nullptr) {
-        device_ = device;
+    if (lifecycle_.state() != DeviceState::creating) {
+        SetEvent(creation_event_);
+        return;
     }
 
     create_result_ = create_result;
@@ -194,13 +267,6 @@ void SoftwareDevice::on_created(
             create_result_ = E_OUTOFMEMORY;
             device_instance_id_.clear();
         }
-    }
-
-    if (lifecycle_.state() == DeviceState::creating) {
-        static_cast<void>(lifecycle_.apply(
-            SUCCEEDED(create_result_)
-                ? DeviceEvent::creation_succeeded
-                : DeviceEvent::creation_failed));
     }
 
     SetEvent(creation_event_);

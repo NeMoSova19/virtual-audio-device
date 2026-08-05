@@ -11,7 +11,7 @@
 </div>
 
 > [!IMPORTANT]
-> Минимальный WaveRT-драйвер M1 уже собирается. В M2 готовы Windows-служба, управляемый жизненный цикл endpoint и защищённый локальный IPC. Qt-клиент и установленная user-mode служба прошли реальный SCM/IPC/GUI-тест. В M3 добавлена библиотека AudioEngine на `IAudioClient3`; event-driven loopback подтверждён на физических Realtek и Xiaomi endpoint. Драйвер и PnP-устройство пока не устанавливались.
+> Минимальный WaveRT-драйвер M1 уже собирается. В M2 готовы Windows-служба, защищённый IPC и проверка появления настоящего Core Audio endpoint перед переходом в состояние `active`. Qt-клиент и установленная user-mode служба прошли реальный SCM/IPC/GUI-тест. Попытка включения подтвердила, что локальный WDK test certificate не принимается Windows с действующей политикой kernel-mode signing. Для появления `Virtual Headphones` нужен пакет, подписанный Microsoft через Hardware Dev Center; настройки BitLocker, Secure Boot и BCD проект не меняет.
 
 ## Задача проекта
 
@@ -27,7 +27,7 @@ Virtual Audio Device создаёт в Windows программное устро
 - Windows 11 Home Single Language 25H2, x64;
 - основной формат: stereo, 96 kHz, IEEE Float 32-bit;
 - целевая задержка сквозного вывода: 20–50 ms;
-- локальная установка на один ПК с test-signed драйвером.
+- локальная установка на один ПК с Microsoft dashboard-signed драйвером.
 
 ## Архитектура
 
@@ -157,7 +157,23 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\manage-service
 .\out\Release\x64\ServiceIpcProbe.exe status
 ```
 
-Ожидаются `transport_hresult=0x00000000`, `protocol_status=ok` и `device_state=off`. До отдельного этапа установки драйвера не запускайте probe с `enable --allow-pnp-change`.
+Ожидаются `transport_hresult=0x00000000`, `protocol_status=ok` и `device_state=off`.
+
+### Доверенная установка драйвера
+
+Локально собранный WDK test-signed пакет предназначен для проверки сборки, но не загружается на целевой Windows 11 при действующей политике Secure Boot. Сначала пакет должен пройти Microsoft dashboard signing. Проверка готового пакета не требует прав администратора и ничего не меняет в системе:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-signed-driver.ps1 -Configuration Release
+```
+
+С текущим WDK test certificate скрипт обязан завершиться до установки с сообщением `A Microsoft dashboard-signed package is required`. После получения подписанного Microsoft CAT установка выполняется владельцем ПК из PowerShell администратора:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-signed-driver.ps1 -Configuration Release
+```
+
+Скрипт сначала проверяет CAT по kernel-mode policy и принадлежность INF/SYS каталогу, и только затем вызывает `pnputil`. Он не меняет BitLocker, Secure Boot, BCD или хранилища сертификатов. Актуальные требования Microsoft: [Kernel-mode code signing policy](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later-), [Driver signing requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-reqs), [Attestation signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-attestation).
 
 Полный откат регистрации службы выполняется из PowerShell администратора:
 

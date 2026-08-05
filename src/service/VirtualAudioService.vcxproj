@@ -41,11 +41,12 @@
       <TreatWarningAsError>true</TreatWarningAsError>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>Advapi32.lib;Swdevice.lib;Cfgmgr32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Advapi32.lib;Swdevice.lib;Cfgmgr32.lib;Ole32.lib;Propsys.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Console</SubSystem>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\audio_endpoint_readiness.cpp" />
     <ClCompile Include="src\device_command_handler.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\named_pipe_server.cpp" />
@@ -53,6 +54,7 @@
     <ClCompile Include="src\software_device.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="include\audio_endpoint_readiness.hpp" />
     <ClInclude Include="include\device_command_handler.hpp" />
     <ClInclude Include="include\named_pipe_server.hpp" />
     <ClInclude Include="include\service_host.hpp" />

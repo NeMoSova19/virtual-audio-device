@@ -5,6 +5,7 @@
 #include <string>
 
 #include <vad/ipc_client.hpp>
+#include <vad/errors.hpp>
 #include <vad/ipc_protocol.hpp>
 
 #include "named_pipe_server.hpp"
@@ -68,6 +69,16 @@ void protocol_validation() {
         vad::ipc::validate_response(response, request.request_id + 1) ==
             vad::ipc::Status::invalid_request,
         L"response correlation mismatch rejected");
+
+    const auto endpoint_error_response = vad::ipc::make_response(
+        request,
+        vad::ipc::Status::device_error,
+        vad::DeviceState::faulted,
+        static_cast<std::int32_t>(vad::errors::audio_endpoint_not_ready));
+    expect(
+        static_cast<HRESULT>(endpoint_error_response.native_error) ==
+            vad::errors::audio_endpoint_not_ready,
+        L"customer endpoint readiness HRESULT preserved by IPC");
 
     auto invalid_status = response;
     invalid_status.status = 999;

@@ -22,6 +22,8 @@ Roadmap описывает порядок снижения технически�
 - [x] Оставить один render endpoint без microphone/offload/test tone.
 - [x] Объявить stereo 96 kHz Float32 mix format.
 - [x] Настроить test certificate и driver package.
+- [x] Подтвердить, что локальный WDK test certificate не проходит kernel-mode policy целевого ПК.
+- [ ] Получить Microsoft dashboard-signed CAT через Hardware Dev Center.
 - [ ] Проверить install, enable, disable и uninstall.
 
 Критерий готовности: Windows видит `Virtual Headphones`, endpoint принимает shared-mode поток и корректно переживает перезагрузку.
@@ -32,6 +34,7 @@ Roadmap описывает порядок снижения технически�
 - [x] Реализовать `SwDeviceCreate` и контролируемое закрытие `HSWDEVICE`.
 - [x] Добавить версионированный IPC и ограничения доступа.
 - [x] Проверить реальный SCM, непривилегированный IPC `status` и состояние Qt GUI.
+- [x] Подтверждать активный Core Audio render endpoint перед состоянием `active`.
 - [ ] Завершить политику обработки тайм-аута, сбоя GUI и остановки службы.
 - [ ] Получать уведомления `IMMNotificationClient` о готовности endpoint.
 

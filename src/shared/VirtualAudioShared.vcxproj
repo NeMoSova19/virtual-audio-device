@@ -48,6 +48,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\vad\device_lifecycle.hpp" />
+    <ClInclude Include="include\vad\errors.hpp" />
     <ClInclude Include="include\vad\ipc_client.hpp" />
     <ClInclude Include="include\vad\ipc_protocol.hpp" />
     <ClInclude Include="include\vad\product.hpp" />
