@@ -142,6 +142,29 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -C
 
 Пока служба не установлена, приложение ожидаемо показывает `Служба недоступна` и оставляет команды устройства заблокированными.
 
+### Первый реальный тест службы
+
+Этот тест регистрирует только user-mode службу и не устанавливает драйвер, сертификат и PnP-устройство. В PowerShell **от имени администратора**:
+
+```powershell
+# Run from the repository root
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\manage-service.ps1 -Action Install
+```
+
+После успешного запуска, уже в обычном PowerShell:
+
+```powershell
+.\out\Release\x64\ServiceIpcProbe.exe status
+```
+
+Ожидаются `transport_hresult=0x00000000`, `protocol_status=ok` и `device_state=off`. До отдельного этапа установки драйвера не запускайте probe с `enable --allow-pnp-change`.
+
+Полный откат регистрации службы выполняется из PowerShell администратора:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\manage-service.ps1 -Action Uninstall
+```
+
 Отдельная сборка драйверного пакета без Qt:
 
 ```powershell
