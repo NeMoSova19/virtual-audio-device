@@ -8,9 +8,11 @@
 #include <QtWidgets/QWidget>
 
 #include <vad/ipc_client.hpp>
+#include <vad/audio_engine.hpp>
 
 class QAction;
 class QCloseEvent;
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QProgressBar;
@@ -37,6 +39,16 @@ private:
     void request_exit();
     void sync_tray_actions();
     void update_tray_appearance(const QColor& color, const QString& summary);
+    void refresh_physical_endpoints();
+    void apply_physical_endpoints(
+        HRESULT result,
+        const std::vector<audio::RenderEndpoint>& endpoints);
+    void start_physical_recording();
+    void apply_physical_recording(
+        HRESULT result,
+        const audio::RecordingReport& report,
+        const QString& output_path);
+    void set_physical_busy(bool busy, const QString& detail = {});
     void dispatch(ipc::Command command);
     void apply_result(ipc::Command command, const ipc::ClientResult& result);
     void apply_device_state(DeviceState state);
@@ -59,6 +71,7 @@ private:
     QPushButton* disable_button_{nullptr};
     QToolButton* refresh_button_{nullptr};
     QProgressBar* progress_{nullptr};
+    QComboBox* endpoint_combo_{nullptr};
     QSystemTrayIcon* tray_icon_{nullptr};
     QAction* tray_status_action_{nullptr};
     QAction* tray_enable_action_{nullptr};

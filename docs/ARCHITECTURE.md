@@ -13,6 +13,10 @@
 - только shared mode;
 - один виртуальный render endpoint без виртуального микрофона.
 
+## Временный физический loopback-режим
+
+До получения Microsoft dashboard signing подсистема `VirtualAudioDriver → VirtualAudioService → Software Device API` заморожена, но не удалена. Активный пользовательский путь начинается с уже существующего физического render endpoint. Qt-клиент выбирает его по MMDevice ID, AudioEngine открывает event-driven WASAPI loopback и пишет нативный mix format в несжатый WAV. Это не создаёт нового устройства и не меняет системный default.
+
 ## Основа драйвера
 
 Для M1 выбран официальный Microsoft Simple Audio Sample из Windows Driver Samples, ревизия `ef7c3074748ab05726c3a9161d3256118efd76e2`. Он меньше SysVAD и уже реализует необходимый WaveRT render path без обязательных APO, keyword detection и hardware-offload компонентов. Локальная копия сокращена до одного render endpoint и описана в [`third_party/windows-driver-samples/README.md`](../third_party/windows-driver-samples/README.md).
@@ -53,11 +57,11 @@ User-mode библиотека реального времени:
 
 Realtime callback не выполняет файловый I/O, не ждёт mutex и не выделяет память в штатном режиме.
 
-Первый реализованный M3-срез находится в статической библиотеке `VirtualAudioEngine`. Публичный API не раскрывает COM-интерфейсы: он возвращает значения endpoint/format/period/metrics. Реализация активирует `IAudioClient3`, сохраняет текущую периодичность Windows Audio Engine, поднимает event-driven shared-mode render/loopback пару и полностью вычитывает capture packets. Пока это ограниченный по времени baseline с бесшумным render-потоком; постоянная realtime-сессия и bounded queues ещё не подключены.
+Первый реализованный M3/M4-срез находится в статической библиотеке `VirtualAudioEngine`. Публичный API не раскрывает COM-интерфейсы: он возвращает значения endpoint/format/period/metrics. Реализация активирует `IAudioClient3`, сохраняет текущую периодичность Windows Audio Engine, поднимает event-driven shared-mode render/loopback пару и полностью вычитывает capture packets. `record_loopback_to_wav` принимает устойчивый source endpoint ID, сохраняет нативный PCM/Float `WAVEFORMATEXTENSIBLE`, материализует silent-пакеты нулями и финализирует RIFF/data sizes. Пока запись ограничена 60 секундами и выполняется в capture worker; bounded queue и постоянная cancellation-aware сессия остаются следующим этапом.
 
 ### VirtualAudioApp
 
-Qt 6 Widgets приложение в пользовательской сессии:
+Qt 6 Widgets приложение в пользовательской сессии. Замороженная driver-ветка умеет:
 
 - асинхронно запрашивает состояние и включает/выключает виртуальное устройство через IPC v1;
 - выбирает физический endpoint;
@@ -66,7 +70,7 @@ Qt 6 Widgets приложение в пользовательской сесси
 - открывает системные настройки звука;
 - продолжает работу из system tray.
 
-Текущий клиент выполняет Win32 IPC в одном фоновом worker, блокирует повторные команды до ответа и возвращает результат в Qt event loop. GUI не требует запуска от администратора и не обращается к PnP API напрямую. При отсутствии службы он показывает transport HRESULT и не предлагает выполнить привилегированную операцию в обход службы.
+Текущий активный клиент перечисляет физические endpoint и выполняет десятисекундную WAV-запись в одном фоновом worker, не блокируя Qt event loop. Пользователь выбирает имя файла явно; существующий файл не перезаписывается. Старый IPC/PnP presentation code сохранён за замороженным режимом и не вызывается.
 
 System tray повторяет состояние endpoint цветом и tooltip, предоставляет те же команды и явный пункт `Выход`. Закрытие окна скрывает его только когда `QSystemTrayIcon` сообщает о доступной области уведомлений; иначе применяется обычное закрытие, чтобы приложение не осталось недоступным скрытым процессом. Первое сворачивание в tray сопровождается однократным уведомлением.
 

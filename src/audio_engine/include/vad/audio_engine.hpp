@@ -62,6 +62,27 @@ struct BaselineReport final {
     LoopbackMetrics loopback;
 };
 
+struct RecordingOptions final {
+    // Empty endpoint ID selects the current default eConsole render endpoint.
+    std::wstring source_endpoint_id;
+    std::wstring output_path;
+    std::uint32_t duration_ms{0};
+};
+
+struct RecordingReport final {
+    RenderEndpoint source_endpoint;
+    AudioFormat file_format;
+    LoopbackMetrics loopback;
+    std::uint64_t data_bytes{0};
+};
+
+[[nodiscard]] HRESULT enumerate_active_render_endpoints(
+    std::vector<RenderEndpoint>& endpoints) noexcept;
+
+[[nodiscard]] HRESULT record_loopback_to_wav(
+    const RecordingOptions& options,
+    RecordingReport& report) noexcept;
+
 [[nodiscard]] HRESULT run_default_loopback_baseline(
     std::uint32_t duration_ms,
     BaselineReport& report) noexcept;

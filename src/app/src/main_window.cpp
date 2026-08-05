@@ -5,14 +5,21 @@
 #include <array>
 
 #include <QtCore/QMetaObject>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QString>
+#include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtGui/QAction>
 #include <QtGui/QCloseEvent>
 #include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
@@ -30,6 +37,8 @@ namespace vad::app {
 namespace {
 
 constexpr DWORD ipc_timeout_ms = 2'000;
+constexpr bool physical_loopback_mode = true;
+constexpr std::uint32_t gui_recording_duration_ms = 10'000;
 
 QString format_hresult(const HRESULT result) {
     std::array<wchar_t, 512> buffer{};
@@ -112,14 +121,28 @@ MainWindow::MainWindow(
     setObjectName(QStringLiteral("rootWindow"));
     build_interface();
     setup_system_tray(enable_system_tray);
-    apply_device_state(DeviceState::off);
+    if constexpr (physical_loopback_mode) {
+        set_physical_busy(false);
+        status_title_->setText(QStringLiteral("Физический loopback-режим"));
+        status_detail_->setText(QStringLiteral(
+            "Выберите устройство, на котором сейчас воспроизводится звук. "
+            "Модуль виртуального драйвера сохранён, но временно заморожен."));
+        status_dot_->setStyleSheet(QStringLiteral(
+            "background: #6f819b; border: 3px solid #6f819b; border-radius: 7px;"));
+    } else {
+        apply_device_state(DeviceState::off);
+    }
     setWindowTitle(QStringLiteral("Virtual Audio Device"));
     setMinimumSize(620, 520);
     resize(680, 560);
 
     if (auto_refresh) {
         QTimer::singleShot(0, this, [this] {
-            dispatch(ipc::Command::status);
+            if constexpr (physical_loopback_mode) {
+                refresh_physical_endpoints();
+            } else {
+                dispatch(ipc::Command::status);
+            }
         });
     }
 }
@@ -241,6 +264,15 @@ void MainWindow::build_interface() {
         }
         QToolButton:hover { background: #243550; }
         QToolButton:disabled { color: #596981; }
+        QComboBox {
+            background: #18263d;
+            border: 1px solid #2a3d5d;
+            border-radius: 10px;
+            color: #e8eef9;
+            min-height: 40px;
+            padding: 0 12px;
+        }
+        QComboBox:disabled { color: #60718a; }
         QProgressBar {
             background: #18243a;
             border: 0;
@@ -271,7 +303,8 @@ void MainWindow::build_interface() {
     heading->setSpacing(1);
     auto* const title = new QLabel{QStringLiteral("Virtual Audio Device")};
     title->setObjectName(QStringLiteral("title"));
-    auto* const subtitle = new QLabel{QStringLiteral("Локальные виртуальные наушники для Windows 11")};
+    auto* const subtitle = new QLabel{QStringLiteral(
+        "Запись физического выхода через WASAPI loopback")};
     subtitle->setObjectName(QStringLiteral("subtitle"));
     heading->addWidget(title);
     heading->addWidget(subtitle);
@@ -279,9 +312,13 @@ void MainWindow::build_interface() {
 
     refresh_button_ = new QToolButton;
     refresh_button_->setText(QStringLiteral("Обновить"));
-    refresh_button_->setToolTip(QStringLiteral("Запросить текущее состояние службы"));
+    refresh_button_->setToolTip(QStringLiteral("Обновить список физических устройств вывода"));
     connect(refresh_button_, &QToolButton::clicked, this, [this] {
-        dispatch(ipc::Command::status);
+        if constexpr (physical_loopback_mode) {
+            refresh_physical_endpoints();
+        } else {
+            dispatch(ipc::Command::status);
+        }
     });
     header_layout->addWidget(refresh_button_);
     root->addWidget(header);
@@ -328,17 +365,21 @@ void MainWindow::build_interface() {
     auto* const format_layout = new QVBoxLayout{format_card};
     format_layout->setContentsMargins(20, 16, 20, 16);
     format_layout->setSpacing(10);
-    auto* const format_title = new QLabel{QStringLiteral("Формат виртуального endpoint")};
+    auto* const format_title = new QLabel{QStringLiteral("Источник записи")};
     format_title->setObjectName(QStringLiteral("muted"));
     format_layout->addWidget(format_title);
+
+    endpoint_combo_ = new QComboBox;
+    endpoint_combo_->setAccessibleName(QStringLiteral("Физическое устройство для loopback-записи"));
+    format_layout->addWidget(endpoint_combo_);
 
     auto* const chips = new QHBoxLayout;
     chips->setSpacing(8);
     for (const QString& text : {
              QStringLiteral("Стерео"),
-             QStringLiteral("96 кГц"),
-             QStringLiteral("Float32"),
-             QStringLiteral("Shared mode")}) {
+             QStringLiteral("Нативная частота"),
+             QStringLiteral("Нативный WAV"),
+             QStringLiteral("WASAPI loopback")}) {
         auto* const chip = new QLabel{text};
         chip->setObjectName(QStringLiteral("chip"));
         chip->setAlignment(Qt::AlignCenter);
@@ -350,26 +391,32 @@ void MainWindow::build_interface() {
 
     auto* const actions = new QHBoxLayout;
     actions->setSpacing(10);
-    enable_button_ = new QPushButton{QStringLiteral("Включить устройство")};
+    enable_button_ = new QPushButton{QStringLiteral("Записать 10 секунд")};
     enable_button_->setObjectName(QStringLiteral("enableButton"));
-    enable_button_->setAccessibleName(QStringLiteral("Включить виртуальные наушники"));
+    enable_button_->setAccessibleName(QStringLiteral("Начать десятисекундную loopback-запись"));
     connect(enable_button_, &QPushButton::clicked, this, [this] {
-        dispatch(ipc::Command::enable);
+        if constexpr (physical_loopback_mode) {
+            start_physical_recording();
+        } else {
+            dispatch(ipc::Command::enable);
+        }
     });
     actions->addWidget(enable_button_, 1);
 
-    disable_button_ = new QPushButton{QStringLiteral("Выключить")};
+    disable_button_ = new QPushButton{QStringLiteral("Виртуальный драйвер заморожен")};
     disable_button_->setObjectName(QStringLiteral("disableButton"));
-    disable_button_->setAccessibleName(QStringLiteral("Выключить виртуальные наушники"));
+    disable_button_->setAccessibleName(QStringLiteral("Модуль виртуального драйвера заморожен"));
     connect(disable_button_, &QPushButton::clicked, this, [this] {
-        dispatch(ipc::Command::disable);
+        if constexpr (!physical_loopback_mode) {
+            dispatch(ipc::Command::disable);
+        }
     });
     actions->addWidget(disable_button_);
     root->addLayout(actions);
     root->addStretch(1);
 
     auto* const footer = new QLabel{
-        QStringLiteral("IPC v1  •  управление только на этом ПК  •  BitLocker не изменяется")};
+        QStringLiteral("WASAPI loopback  •  несжатый WAV  •  BitLocker и Secure Boot не изменяются")};
     footer->setObjectName(QStringLiteral("footer"));
     footer->setAlignment(Qt::AlignCenter);
     root->addWidget(footer);
@@ -393,21 +440,33 @@ void MainWindow::setup_system_tray(const bool enabled) {
         show_from_tray();
     });
 
-    tray_refresh_action_ = tray_menu->addAction(QStringLiteral("Обновить состояние"));
+    tray_refresh_action_ = tray_menu->addAction(QStringLiteral("Обновить устройства"));
     connect(tray_refresh_action_, &QAction::triggered, this, [this] {
-        dispatch(ipc::Command::status);
+        if constexpr (physical_loopback_mode) {
+            refresh_physical_endpoints();
+        } else {
+            dispatch(ipc::Command::status);
+        }
     });
 
     tray_menu->addSeparator();
-    tray_enable_action_ = tray_menu->addAction(QStringLiteral("Включить устройство"));
+    tray_enable_action_ = tray_menu->addAction(QStringLiteral("Записать 10 секунд"));
     connect(tray_enable_action_, &QAction::triggered, this, [this] {
-        dispatch(ipc::Command::enable);
+        if constexpr (physical_loopback_mode) {
+            show_from_tray();
+            start_physical_recording();
+        } else {
+            dispatch(ipc::Command::enable);
+        }
     });
 
     tray_disable_action_ = tray_menu->addAction(QStringLiteral("Выключить устройство"));
     connect(tray_disable_action_, &QAction::triggered, this, [this] {
-        dispatch(ipc::Command::disable);
+        if constexpr (!physical_loopback_mode) {
+            dispatch(ipc::Command::disable);
+        }
     });
+    tray_disable_action_->setVisible(!physical_loopback_mode);
 
     tray_menu->addSeparator();
     QAction* const exit_action = tray_menu->addAction(QStringLiteral("Выход"));
@@ -428,8 +487,185 @@ void MainWindow::setup_system_tray(const bool enabled) {
 
     tray_icon_->setContextMenu(tray_menu);
     tray_icon_->setIcon(make_tray_icon(QColor{QStringLiteral("#6f819b")}));
-    tray_icon_->setToolTip(QStringLiteral("Virtual Audio Device — проверка состояния"));
+    tray_icon_->setToolTip(QStringLiteral("Virtual Audio Device — физический loopback"));
     tray_icon_->show();
+    sync_tray_actions();
+}
+
+void MainWindow::refresh_physical_endpoints() {
+    if (busy_) {
+        return;
+    }
+
+    set_physical_busy(true, QStringLiteral("Ищем активные устройства вывода…"));
+    worker_pool_.start([this] {
+        std::vector<audio::RenderEndpoint> endpoints;
+        const HRESULT result = audio::enumerate_active_render_endpoints(endpoints);
+        QMetaObject::invokeMethod(
+            this,
+            [this, result, endpoints = std::move(endpoints)] {
+                apply_physical_endpoints(result, endpoints);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::apply_physical_endpoints(
+    const HRESULT result,
+    const std::vector<audio::RenderEndpoint>& endpoints) {
+    set_physical_busy(false);
+    endpoint_combo_->clear();
+
+    if (FAILED(result)) {
+        status_title_->setText(QStringLiteral("Не удалось получить устройства"));
+        status_detail_->setText(QStringLiteral(
+            "Windows Core Audio не вернул список активных физических выходов."));
+        status_dot_->setStyleSheet(QStringLiteral(
+            "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+        enable_button_->setEnabled(false);
+        show_error(format_hresult(result));
+        update_tray_appearance(
+            QColor{QStringLiteral("#f05d72")},
+            QStringLiteral("ошибка Core Audio"));
+        return;
+    }
+
+    int default_index = -1;
+    for (const auto& endpoint : endpoints) {
+        const int index = endpoint_combo_->count();
+        endpoint_combo_->addItem(
+            QString::fromStdWString(endpoint.name),
+            QString::fromStdWString(endpoint.id));
+        if (endpoint.is_default) {
+            default_index = index;
+        }
+    }
+    if (default_index >= 0) {
+        endpoint_combo_->setCurrentIndex(default_index);
+    }
+
+    const bool has_endpoint = endpoint_combo_->count() != 0;
+    enable_button_->setEnabled(has_endpoint);
+    clear_error();
+
+    status_dot_->setStyleSheet(QStringLiteral(
+        "background: #38cf82; border: 3px solid #38cf82; border-radius: 7px;"));
+    status_title_->setText(has_endpoint
+        ? QStringLiteral("Готово к loopback-записи")
+        : QStringLiteral("Нет активных устройств вывода"));
+    status_detail_->setText(has_endpoint
+        ? QStringLiteral(
+              "Выберите источник, включите музыку или видео и нажмите «Записать 10 секунд». "
+              "Записывается ровно тот звук, который выводится на выбранное устройство.")
+        : QStringLiteral("Подключите динамики или наушники и обновите список."));
+    update_tray_appearance(
+        QColor{has_endpoint ? QStringLiteral("#38cf82") : QStringLiteral("#6f819b")},
+        status_title_->text());
+}
+
+void MainWindow::start_physical_recording() {
+    if (busy_ || endpoint_combo_->currentIndex() < 0) {
+        return;
+    }
+
+    QString base_directory = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    if (base_directory.isEmpty()) {
+        base_directory = QDir::homePath();
+    }
+    base_directory = QDir{base_directory}.filePath(QStringLiteral("Virtual Audio Device"));
+    if (!QDir{}.mkpath(base_directory)) {
+        show_error(QStringLiteral("Не удалось создать папку для записей: %1").arg(base_directory));
+        return;
+    }
+
+    const QString suggested_name = QStringLiteral("loopback-%1.wav").arg(
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const QString suggested_path = QDir{base_directory}.filePath(suggested_name);
+    const QString output_path = QFileDialog::getSaveFileName(
+        this,
+        QStringLiteral("Сохранить несжатую loopback-запись"),
+        suggested_path,
+        QStringLiteral("Wave audio (*.wav)"));
+    if (output_path.isEmpty()) {
+        return;
+    }
+    if (QFileInfo::exists(output_path)) {
+        show_error(QStringLiteral(
+            "Безопасная запись не перезаписывает существующие файлы. Выберите новое имя."));
+        return;
+    }
+
+    audio::RecordingOptions options;
+    options.source_endpoint_id = endpoint_combo_->currentData().toString().toStdWString();
+    options.output_path = output_path.toStdWString();
+    options.duration_ms = gui_recording_duration_ms;
+
+    set_physical_busy(true, QStringLiteral(
+        "Идёт запись 10 секунд… Не переключайте устройство воспроизведения."));
+    worker_pool_.start([this, options = std::move(options), output_path] {
+        audio::RecordingReport report;
+        const HRESULT result = audio::record_loopback_to_wav(options, report);
+        QMetaObject::invokeMethod(
+            this,
+            [this, result, report, output_path] {
+                apply_physical_recording(result, report, output_path);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::apply_physical_recording(
+    const HRESULT result,
+    const audio::RecordingReport& report,
+    const QString& output_path) {
+    set_physical_busy(false);
+
+    if (FAILED(result)) {
+        status_dot_->setStyleSheet(QStringLiteral(
+            "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+        status_title_->setText(QStringLiteral("Ошибка loopback-записи"));
+        status_detail_->setText(QStringLiteral(
+            "Проверьте, что выбранное устройство осталось подключено и активно."));
+        show_error(format_hresult(result));
+        update_tray_appearance(
+            QColor{QStringLiteral("#f05d72")},
+            QStringLiteral("ошибка записи"));
+        return;
+    }
+
+    clear_error();
+    status_dot_->setStyleSheet(QStringLiteral(
+        "background: #38cf82; border: 3px solid #38cf82; border-radius: 7px;"));
+    status_title_->setText(QStringLiteral("Несжатый WAV сохранён"));
+    const QString sample_format = report.file_format.ieee_float
+        ? QStringLiteral("Float32")
+        : QStringLiteral("PCM %1-bit").arg(report.file_format.valid_bits_per_sample);
+    status_detail_->setText(QStringLiteral(
+        "%1 Гц, %2 канала, %3; %4 кадров, %5 байт данных.\n%6")
+        .arg(report.file_format.sample_rate)
+        .arg(report.file_format.channels)
+        .arg(sample_format)
+        .arg(report.loopback.frames)
+        .arg(report.data_bytes)
+        .arg(QDir::toNativeSeparators(output_path)));
+    update_tray_appearance(
+        QColor{QStringLiteral("#38cf82")},
+        QStringLiteral("WAV сохранён"));
+}
+
+void MainWindow::set_physical_busy(
+    const bool busy,
+    const QString& detail) {
+    busy_ = busy;
+    progress_->setVisible(busy);
+    refresh_button_->setEnabled(!busy);
+    endpoint_combo_->setEnabled(!busy);
+    enable_button_->setEnabled(!busy && endpoint_combo_->count() != 0);
+    disable_button_->setEnabled(false);
+    if (busy) {
+        status_detail_->setText(detail);
+        update_tray_appearance(QColor{QStringLiteral("#f0b64c")}, detail);
+    }
     sync_tray_actions();
 }
 

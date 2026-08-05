@@ -1,3 +1,5 @@
+#include "wav_file_writer.hpp"
+
 #include <vad/audio_engine.hpp>
 
 #include <audioclient.h>
@@ -10,6 +12,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <new>
 #include <string>
 #include <utility>
@@ -247,6 +250,8 @@ HRESULT fill_silence(
 
 HRESULT drain_capture(
     IAudioCaptureClient* const capture_client,
+    const std::uint16_t block_align,
+    detail::WavFileWriter* const writer,
     LoopbackMetrics& metrics) noexcept {
     for (;;) {
         UINT32 packet_frames = 0;
@@ -283,9 +288,24 @@ HRESULT drain_capture(
             ++metrics.timestamp_errors;
         }
 
-        result = capture_client->ReleaseBuffer(packet_frames);
-        if (FAILED(result)) {
-            return result;
+        HRESULT writer_result = S_OK;
+        const std::uint64_t packet_bytes =
+            static_cast<std::uint64_t>(packet_frames) * block_align;
+        if (packet_bytes > std::numeric_limits<std::uint32_t>::max()) {
+            writer_result = HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+        } else if (writer != nullptr) {
+            writer_result = writer->write_audio(
+                data,
+                static_cast<std::uint32_t>(packet_bytes),
+                (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
+        }
+
+        const HRESULT release_result = capture_client->ReleaseBuffer(packet_frames);
+        if (FAILED(writer_result)) {
+            return writer_result;
+        }
+        if (FAILED(release_result)) {
+            return release_result;
         }
     }
 }
@@ -332,7 +352,8 @@ HRESULT run_silent_loopback(
     const WAVEFORMATEX* const mix_format,
     const std::uint32_t duration_ms,
     EnginePeriod& period,
-    LoopbackMetrics& metrics) noexcept {
+    LoopbackMetrics& metrics,
+    detail::WavFileWriter* const writer) noexcept {
     ComPtr<IAudioClient3> render_audio;
     HRESULT result = activate_audio_client3(device, render_audio);
     if (FAILED(result)) {
@@ -446,7 +467,11 @@ HRESULT run_silent_loopback(
             }
         }
         if (wait_result == WAIT_OBJECT_0 + 1 || wait_result == WAIT_TIMEOUT) {
-            result = drain_capture(capture_client.Get(), metrics);
+            result = drain_capture(
+                capture_client.Get(),
+                mix_format->nBlockAlign,
+                writer,
+                metrics);
             if (FAILED(result)) {
                 break;
             }
@@ -454,7 +479,11 @@ HRESULT run_silent_loopback(
     }
 
     if (SUCCEEDED(result)) {
-        result = drain_capture(capture_client.Get(), metrics);
+        result = drain_capture(
+            capture_client.Get(),
+            mix_format->nBlockAlign,
+            writer,
+            metrics);
     }
     const HRESULT render_stop = render_audio->Stop();
     const HRESULT loopback_stop = loopback_audio->Stop();
@@ -545,10 +574,180 @@ HRESULT run_default_loopback_baseline_impl(
         mix_format,
         duration_ms,
         report.engine_period,
-        report.loopback);
+        report.loopback,
+        nullptr);
+}
+
+HRESULT enumerate_active_render_endpoints_impl(
+    std::vector<RenderEndpoint>& endpoints) {
+    const ComApartment apartment;
+    HRESULT result = apartment.usable_result();
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    result = CoCreateInstance(
+        __uuidof(MMDeviceEnumerator),
+        nullptr,
+        CLSCTX_ALL,
+        IID_PPV_ARGS(enumerator.GetAddressOf()));
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IMMDevice> default_device;
+    result = enumerator->GetDefaultAudioEndpoint(
+        eRender,
+        eConsole,
+        default_device.GetAddressOf());
+    if (FAILED(result)) {
+        return result;
+    }
+
+    std::wstring default_id;
+    result = endpoint_id(default_device.Get(), default_id);
+    if (FAILED(result)) {
+        return result;
+    }
+    return enumerate_endpoints(enumerator.Get(), default_id, endpoints);
+}
+
+HRESULT record_loopback_to_wav_impl(
+    const RecordingOptions& options,
+    RecordingReport& report) {
+    const ComApartment apartment;
+    HRESULT result = apartment.usable_result();
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    result = CoCreateInstance(
+        __uuidof(MMDeviceEnumerator),
+        nullptr,
+        CLSCTX_ALL,
+        IID_PPV_ARGS(enumerator.GetAddressOf()));
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IMMDevice> default_device;
+    result = enumerator->GetDefaultAudioEndpoint(
+        eRender,
+        eConsole,
+        default_device.GetAddressOf());
+    if (FAILED(result)) {
+        return result;
+    }
+
+    std::wstring default_id;
+    result = endpoint_id(default_device.Get(), default_id);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IMMDevice> source_device;
+    if (options.source_endpoint_id.empty()) {
+        source_device = default_device;
+    } else {
+        result = enumerator->GetDevice(
+            options.source_endpoint_id.c_str(),
+            source_device.GetAddressOf());
+        if (FAILED(result)) {
+            return result;
+        }
+    }
+
+    DWORD source_state = 0;
+    result = source_device->GetState(&source_state);
+    if (FAILED(result)) {
+        return result;
+    }
+    if ((source_state & DEVICE_STATE_ACTIVE) == 0) {
+        return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_AVAILABLE);
+    }
+
+    result = endpoint_id(source_device.Get(), report.source_endpoint.id);
+    if (FAILED(result)) {
+        return result;
+    }
+    report.source_endpoint.name = endpoint_name(source_device.Get());
+    report.source_endpoint.is_default = report.source_endpoint.id == default_id;
+
+    ComPtr<IAudioClient3> format_client;
+    result = activate_audio_client3(source_device.Get(), format_client);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    CoTaskMemory mix_format_memory;
+    result = format_client->GetMixFormat(mix_format_memory.address_as<WAVEFORMATEX>());
+    if (FAILED(result)) {
+        return result;
+    }
+    const auto* const mix_format = mix_format_memory.as<WAVEFORMATEX>();
+    report.file_format = make_audio_format(mix_format);
+
+    detail::WavFileWriter writer;
+    result = writer.open(options.output_path.c_str(), mix_format);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    EnginePeriod period;
+    result = run_silent_loopback(
+        source_device.Get(),
+        mix_format,
+        options.duration_ms,
+        period,
+        report.loopback,
+        &writer);
+
+    const HRESULT finalize_result = writer.finalize();
+    report.data_bytes = writer.data_bytes();
+    if (SUCCEEDED(result) && FAILED(finalize_result)) {
+        result = finalize_result;
+    }
+    return result;
 }
 
 }  // namespace
+
+HRESULT enumerate_active_render_endpoints(
+    std::vector<RenderEndpoint>& endpoints) noexcept {
+    endpoints.clear();
+    try {
+        return enumerate_active_render_endpoints_impl(endpoints);
+    } catch (const std::bad_alloc&) {
+        endpoints.clear();
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        endpoints.clear();
+        return E_FAIL;
+    }
+}
+
+HRESULT record_loopback_to_wav(
+    const RecordingOptions& options,
+    RecordingReport& report) noexcept {
+    report = {};
+    if (options.output_path.empty() ||
+        options.duration_ms < minimum_probe_duration_ms ||
+        options.duration_ms > maximum_probe_duration_ms) {
+        return E_INVALIDARG;
+    }
+
+    try {
+        return record_loopback_to_wav_impl(options, report);
+    } catch (const std::bad_alloc&) {
+        report = {};
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        report = {};
+        return E_FAIL;
+    }
+}
 
 HRESULT run_default_loopback_baseline(
     const std::uint32_t duration_ms,

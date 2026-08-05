@@ -28,6 +28,20 @@ int wmain() {
             report) == E_INVALIDARG,
         L"duration above the safety limit is rejected");
 
+    vad::audio::RecordingOptions recording_options;
+    vad::audio::RecordingReport recording_report;
+    recording_options.duration_ms = 1'000;
+    expect(
+        vad::audio::record_loopback_to_wav(recording_options, recording_report) ==
+            E_INVALIDARG,
+        L"recording without an output path is rejected before creating a file");
+    recording_options.output_path = L"must-not-be-created.wav";
+    recording_options.duration_ms = 0;
+    expect(
+        vad::audio::record_loopback_to_wav(recording_options, recording_report) ==
+            E_INVALIDARG,
+        L"recording with zero duration is rejected before creating a file");
+
     vad::audio::LoopbackMetrics metrics;
     expect(!vad::audio::loopback_is_stable(metrics), L"empty metrics are not stable");
 
