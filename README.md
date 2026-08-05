@@ -6,7 +6,7 @@
 
 Маршрутизация, сквозной вывод и несжатая запись системного звука — в одном локальном приложении.
 
-`Windows 11 x64` · `C++ /std:c++latest` · `Qt 6` · `WASAPI` · `WaveRT`
+`Windows 11 x64` · `C++ /std:c++latest` · `Qt 6.10.3` · `WASAPI` · `WaveRT`
 
 </div>
 
@@ -75,17 +75,19 @@ flowchart LR
 | Компилятор | MSVC 19.51 / toolset v14.51 |
 | User-mode C++ | `/std:c++latest`, `/permissive-`, `/Zc:__cplusplus` |
 | Driver C++ | C++20, без исключений и RTTI |
-| GUI | Qt 6 Widgets |
+| GUI | Qt 6.10.3 Widgets, MSVC 2022 x64 binaries |
 | Audio | Core Audio, WASAPI, `IAudioClient3` |
 | Driver | WDK, WaveRT, Software Device API |
-| Build | CMake для user-mode, Visual Studio/WDK project для драйвера |
+| Build | Visual Studio 2026, MSBuild, solution/project files |
 | Tests | unit, integration и отдельные driver-тесты |
 
 ## Структура репозитория
 
 ```text
 Virtual Audio Device/
-├── cmake/                      # Общие настройки CMake и MSVC
+├── VirtualAudioDevice.sln      # Единая точка входа для Visual Studio/MSBuild
+├── Directory.Build.props       # Общая конфигурация MSVC, SDK и Qt
+├── Directory.Build.targets     # Проверки зависимостей перед сборкой
 ├── docs/
 │   ├── ARCHITECTURE.md         # Границы компонентов и поток данных
 │   ├── ROADMAP.md              # Этапы реализации
@@ -102,21 +104,29 @@ Virtual Audio Device/
 ├── tests/
 │   ├── driver/
 │   ├── integration/
+│   ├── toolchain/              # Проверки совместимости компилятора и библиотек
 │   └── unit/
 └── third_party/                # Сведения о внешних зависимостях
 ```
 
 ## Сборка
 
-Сборка пока намеренно не активирована: сначала требуется установить совместимый Windows Driver Kit и создать минимальный драйверный target. Текущий корневой `CMakeLists.txt` уже фиксирует правила компиляции user-mode компонентов.
+Проект использует штатный формат Visual Studio/MSBuild; CMake не требуется. Решение уже содержит проверочный Qt target, а продуктовые проекты будут добавляться по мере реализации компонентов. Общие настройки выбирают MSVC `v145`, Windows SDK `10.0.28000.0` и `/std:c++latest` для user-mode кода.
 
-Планируемое окружение:
+Текущее окружение:
 
 1. Visual Studio Community 2026 с MSVC v14.51.
-2. Windows SDK 10.0.26100.
-3. Совместимый WDK и расширение WDK для Visual Studio.
-4. Qt 6 для MSVC x64.
-5. CMake и Ninja либо генератор Visual Studio.
+2. Windows SDK 10.0.28000.0.
+3. WDK 10.0.28000.0 и расширение WDK для Visual Studio.
+4. Qt 6.10.3 для MSVC 2022 x64 из `%LOCALAPPDATA%\Qt\6.10.3\msvc2022_64`.
+
+Проверка полного toolchain:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-toolchain.ps1 -Configuration Release
+```
+
+Одноразовый `Bypass` нужен из-за текущей локальной политики запуска скриптов и не изменяет её. Путь Qt можно переопределить параметром `-QtRoot` или переменной среды `VADQtRoot`. Скрипт собирает решение MSBuild с toolset `v145`, проверяет артефакты WDK и запускает Qt smoke-test в offscreen-режиме.
 
 ## Безопасность разработки
 

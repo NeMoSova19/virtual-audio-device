@@ -1,4 +1,4 @@
-# Начальная проверка окружения разработки
+# Проверка окружения разработки
 
 ## Метаданные
 
@@ -6,13 +6,13 @@
 |---|---|
 | Дата | 2026-08-05, Europe/Moscow |
 | Автор | Проект Virtual Audio Device |
-| Commit | До первого commit |
+| Commit | `4085b8b` и последующее обновление toolchain |
 | Milestone | M0 — Основание проекта |
-| Результат | PARTIAL |
+| Результат | PASS для toolchain |
 
 ## Цель
 
-Зафиксировать исходное состояние целевого ПК перед установкой driver toolchain и Qt.
+Зафиксировать состояние целевого ПК и проверить совместимость MSVC, Windows SDK/WDK и существующего Qt.
 
 ## Окружение
 
@@ -21,11 +21,15 @@
 - Visual Studio Community 2026 18.7.4;
 - MSVC v14.51.36231, compiler 19.51.36248;
 - дополнительный MSVC v14.44.35207, compiler 19.44.35228;
-- Windows SDK headers: 10.0.26100.0;
+- Windows SDK: 10.0.28000.0, package 10.0.28000.2114;
+- Windows WDK: 10.0.28000.0, package 10.1.28000.1839;
+- интеграция WDK `Component.Microsoft.Windows.DriverKit` для Visual Studio: установлена;
 - Ninja: 1.13.0;
-- WDK kernel headers, libraries и `StampInf`: не обнаружены;
-- CMake: не обнаружен в `PATH` и стандартном каталоге Visual Studio;
-- Qt/qmake/qtpaths: не обнаружены в `PATH`, `C:\Qt` и пользовательском каталоге Qt;
+- WDK `portcls.h`, `portcls.lib` и `StampInf`: обнаружены для 10.0.28000.0 x64;
+- MSBuild: Visual Studio 2026, platform toolset `v145`;
+- CMake: не используется и для проекта не требуется;
+- Qt: 6.10.3, MSVC 2022 x64, `%LOCALAPPDATA%\Qt\6.10.3\msvc2022_64`;
+- Qt Widgets, import libraries и platform plugin `qwindows.dll`: обнаружены;
 - Secure Boot / test signing: ещё не проверялись и не изменялись.
 
 ## Процедура
@@ -33,21 +37,23 @@
 1. Получена версия ОС через CIM и сверена со снимком `winver`.
 2. Через `vswhere` определена установленная Visual Studio.
 3. Выполнен `cl.exe /Bv` для двух найденных MSVC toolset.
-4. Проверено наличие Windows SDK/WDK headers, libraries и tools.
-5. Проверены стандартные пути CMake и Qt, а также команды в `PATH`.
+4. Установлены совпадающие по ветке 28000 Windows SDK и WDK, затем компонент WDK для Visual Studio.
+5. Проверены WDK headers, x64 libraries, `StampInf` и шаблоны проектов драйверов.
+6. Проверены `qmake -query`, `qtpaths`, Qt Widgets и x64 platform plugin.
+7. Решение переведено на MSBuild и добавлена реальная проверка линковки Qt с toolset `v145`.
 
 ## Наблюдения
 
-MSVC полностью подходит для начала user-mode разработки и поддерживает `/std:c++latest`. Windows SDK присутствует, но установленный набор не содержит необходимых WDK kernel-mode компонентов. Корневой CMake-каркас нельзя проверить до установки CMake. Qt-приложение нельзя конфигурировать до установки Qt 6.
+MSVC v14.51 подходит для user-mode разработки и поддерживает `/std:c++latest`. WDK и SDK одной ветки 28000 интегрированы в Visual Studio. Qt 6.10.3 собран официальной конфигурацией MSVC 2022 x64; библиотеки MSVC v143 совместимы с более новым линковщиком v145, что дополнительно проверяется локальным smoke-test.
 
 ## Результат
 
-Репозиторий можно развивать и документировать, но до начала M1 нужно установить совместимые WDK, CMake и Qt 6. Системные параметры загрузки не изменялись.
+Компилятор, MSBuild, Windows SDK/WDK и Qt готовы к разработке. CMake исключён из build chain. Системные параметры загрузки не изменялись; test signing не включался.
 
 ## Следующие действия
 
-- [ ] Установить WDK и интеграцию с Visual Studio 2026.
-- [ ] Установить CMake.
-- [ ] Установить Qt 6 для MSVC x64.
+- [x] Установить WDK и интеграцию с Visual Studio 2026.
+- [x] Настроить Visual Studio/MSBuild без CMake.
+- [x] Проверить существующий Qt 6.10.3 для MSVC x64.
 - [ ] Проверить Secure Boot и BitLocker перед включением test signing.
-- [ ] Повторить проверку и дополнить этот отчёт точными версиями.
+- [ ] Создать и собрать минимальный WDK target для M1.

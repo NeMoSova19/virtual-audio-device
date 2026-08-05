@@ -6,16 +6,10 @@
 *.sln.docstates
 ipch/
 
-# CMake and build outputs
+# Build outputs
 /build/
 /build-*/
 /out/
-/cmake-build-*/
-CMakeUserPresets.json
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-compile_commands.json
 
 # MSVC / linker outputs
 *.obj

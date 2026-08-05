@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <PropertyGroup Label="Virtual Audio Device toolchain">
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">v145</PlatformToolset>
+    <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.28000.0</WindowsTargetPlatformVersion>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <VADQtRoot Condition="'$(VADQtRoot)' == '' and Exists('$(LOCALAPPDATA)\Qt\6.10.3\msvc2022_64\bin\Qt6Core.dll')">$(LOCALAPPDATA)\Qt\6.10.3\msvc2022_64</VADQtRoot>
+    <ExternalIncludePath Condition="'$(VADUseQt)' == 'true' and '$(VADQtRoot)' != ''">$(ExternalIncludePath);$(VADQtRoot)\include</ExternalIncludePath>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup Condition="'$(VADKernelMode)' != 'true'">
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <WarningLevel>Level4</WarningLevel>
+      <ExternalWarningLevel Condition="'$(VADUseQt)' == 'true'">TurnOffAllWarnings</ExternalWarningLevel>
+      <AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

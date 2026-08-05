@@ -1,0 +1,55 @@
+param(
+    [ValidateSet("Debug", "Release")]
+    [string]$Configuration = "Release",
+    [string]$QtRoot = "$env:LOCALAPPDATA\Qt\6.10.3\msvc2022_64"
+)
+
+$ErrorActionPreference = "Stop"
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
+
+if (-not (Test-Path -LiteralPath $vswhere)) {
+    throw "vswhere.exe was not found."
+}
+
+$visualStudio = & $vswhere -latest -products * -requires Component.Microsoft.Windows.DriverKit -property installationPath
+if (-not $visualStudio) {
+    throw "Visual Studio with the WDK component was not found."
+}
+
+$requiredFiles = @(
+    "$kitRoot\Include\10.0.28000.0\km\portcls.h",
+    "$kitRoot\Lib\10.0.28000.0\km\x64\portcls.lib",
+    "$kitRoot\bin\10.0.28000.0\x64\stampinf.exe",
+    "$QtRoot\bin\Qt6Core.dll",
+    "$QtRoot\lib\Qt6Core.lib",
+    "$QtRoot\plugins\platforms\qwindows.dll"
+)
+
+foreach ($file in $requiredFiles) {
+    if (-not (Test-Path -LiteralPath $file)) {
+        throw "Required toolchain file was not found: $file"
+    }
+}
+
+$msbuild = Join-Path $visualStudio "MSBuild\Current\Bin\MSBuild.exe"
+$solution = Join-Path $repositoryRoot "VirtualAudioDevice.sln"
+$env:VADQtRoot = $QtRoot
+
+& $msbuild $solution /t:Build "/p:Configuration=$Configuration" /p:Platform=x64 /m /v:minimal
+if ($LASTEXITCODE -ne 0) {
+    throw "MSBuild failed with exit code $LASTEXITCODE."
+}
+
+$env:PATH = "$QtRoot\bin;$env:PATH"
+$env:QT_PLUGIN_PATH = "$QtRoot\plugins"
+$env:QT_QPA_PLATFORM = "offscreen"
+$smokeTest = Join-Path $repositoryRoot "out\$Configuration\x64\QtCompatibilitySmoke.exe"
+
+& $smokeTest
+if ($LASTEXITCODE -ne 0) {
+    throw "Qt compatibility smoke test failed with exit code $LASTEXITCODE."
+}
+
+Write-Host "MSVC v145, Windows SDK/WDK 28000 and Qt 6.10.3 are ready."
