@@ -30,7 +30,7 @@
 - CMake: не используется и для проекта не требуется;
 - Qt: 6.10.3, MSVC 2022 x64, `%LOCALAPPDATA%\Qt\6.10.3\msvc2022_64`;
 - Qt Widgets, import libraries и platform plugin `qwindows.dll`: обнаружены;
-- Secure Boot / test signing: ещё не проверялись и не изменялись.
+- Secure Boot: включён по `HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State`; BitLocker и BCD требуют повышенных прав и пока не подтверждены; boot/test-signing state не изменялся.
 
 ## Процедура
 
@@ -55,5 +55,5 @@ MSVC v14.51 подходит для user-mode разработки и подде
 - [x] Установить WDK и интеграцию с Visual Studio 2026.
 - [x] Настроить Visual Studio/MSBuild без CMake.
 - [x] Проверить существующий Qt 6.10.3 для MSVC x64.
-- [ ] Проверить Secure Boot и BitLocker перед включением test signing.
-- [ ] Создать и собрать минимальный WDK target для M1.
+- [ ] Завершить повышенную проверку BitLocker и BCD перед включением test signing; Secure Boot уже обнаружен включённым.
+- [x] Создать и собрать минимальный WDK target для M1.

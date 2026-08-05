@@ -17,11 +17,11 @@ Roadmap описывает порядок снижения технически�
 
 ## M1 — Минимальный виртуальный endpoint
 
-- [ ] Импортировать только необходимые части официального audio driver sample.
-- [ ] Создать собственные GUID, hardware ID и friendly name.
-- [ ] Оставить один render endpoint без microphone/offload/test tone.
-- [ ] Объявить stereo 96 kHz Float32 mix format.
-- [ ] Настроить test certificate и driver package.
+- [x] Импортировать только необходимые части официального audio driver sample.
+- [x] Создать собственные GUID, hardware ID и friendly name.
+- [x] Оставить один render endpoint без microphone/offload/test tone.
+- [x] Объявить stereo 96 kHz Float32 mix format.
+- [x] Настроить test certificate и driver package.
 - [ ] Проверить install, enable, disable и uninstall.
 
 Критерий готовности: Windows видит `Virtual Headphones`, endpoint принимает shared-mode поток и корректно переживает перезагрузку.

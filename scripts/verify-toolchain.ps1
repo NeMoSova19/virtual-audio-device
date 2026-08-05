@@ -33,11 +33,11 @@ foreach ($file in $requiredFiles) {
     }
 }
 
-$msbuild = Join-Path $visualStudio "MSBuild\Current\Bin\MSBuild.exe"
+$msbuild = Join-Path $visualStudio "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $solution = Join-Path $repositoryRoot "VirtualAudioDevice.sln"
 $env:VADQtRoot = $QtRoot
 
-& $msbuild $solution /t:Build "/p:Configuration=$Configuration" /p:Platform=x64 /m /v:minimal
+& $msbuild $solution /t:Build "/p:Configuration=$Configuration" /p:Platform=x64 /m /nr:false /v:minimal
 if ($LASTEXITCODE -ne 0) {
     throw "MSBuild failed with exit code $LASTEXITCODE."
 }

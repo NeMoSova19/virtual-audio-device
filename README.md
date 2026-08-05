@@ -11,7 +11,7 @@
 </div>
 
 > [!IMPORTANT]
-> Проект находится на стадии подготовки инфраструктуры. Рабочего драйвера и установочного пакета пока нет.
+> Проект находится на стадии M1. Минимальный WaveRT-драйвер и test-signed пакет уже собираются, но драйвер ещё не устанавливался на целевой ПК.
 
 ## Задача проекта
 
@@ -111,7 +111,7 @@ Virtual Audio Device/
 
 ## Сборка
 
-Проект использует штатный формат Visual Studio/MSBuild; CMake не требуется. Решение уже содержит проверочный Qt target, а продуктовые проекты будут добавляться по мере реализации компонентов. Общие настройки выбирают MSVC `v145`, Windows SDK `10.0.28000.0` и `/std:c++latest` для user-mode кода.
+Проект использует штатный формат Visual Studio/MSBuild; CMake не требуется. Решение содержит проверочный Qt target и WDK-проекты драйвера. Общие настройки выбирают MSVC `v145`, Windows SDK `10.0.28000.0` и `/std:c++latest` для user-mode кода. Kernel-mode проекты используют профиль WDK и не наследуют user-mode флаги языка.
 
 Текущее окружение:
 
@@ -127,6 +127,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-toolcha
 ```
 
 Одноразовый `Bypass` нужен из-за текущей локальной политики запуска скриптов и не изменяет её. Путь Qt можно переопределить параметром `-QtRoot` или переменной среды `VADQtRoot`. Скрипт собирает решение MSBuild с toolset `v145`, проверяет артефакты WDK и запускает Qt smoke-test в offscreen-режиме.
+
+Отдельная сборка драйверного пакета без Qt:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-driver.ps1 -Configuration Release
+```
+
+Результат появляется в `x64\Release\package\`: `VirtualAudioDriver.sys`, `VirtualAudioDriver.inf` и `virtualaudiodriver.cat`. Эти локально test-signed артефакты не коммитятся.
 
 ## Безопасность разработки
 

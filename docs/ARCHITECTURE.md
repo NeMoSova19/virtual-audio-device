@@ -13,6 +13,10 @@
 - только shared mode;
 - один виртуальный render endpoint без виртуального микрофона.
 
+## Основа драйвера
+
+Для M1 выбран официальный Microsoft Simple Audio Sample из Windows Driver Samples, ревизия `ef7c3074748ab05726c3a9161d3256118efd76e2`. Он меньше SysVAD и уже реализует необходимый WaveRT render path без обязательных APO, keyword detection и hardware-offload компонентов. Локальная копия сокращена до одного render endpoint и описана в [`third_party/windows-driver-samples/README.md`](../third_party/windows-driver-samples/README.md).
+
 ## Компоненты
 
 ### VirtualAudioDriver
@@ -98,7 +102,6 @@ stateDiagram-v2
 
 ## Решения, отложенные до прототипа
 
-- Конкретная база драйвера: минимизированный SysVAD либо Simple Audio Sample.
 - Библиотека адаптивного ресемплера или собственная реализация.
 - Транспорт IPC между GUI и службой.
 - Политика поведения при аварийном завершении GUI.

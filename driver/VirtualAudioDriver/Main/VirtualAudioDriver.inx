@@ -1,0 +1,119 @@
+[Version]
+Signature   = "$Windows NT$"
+Class       = MEDIA
+Provider    = %ProviderName%
+ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+DriverVer   = 08/05/2026, 0.1.0.0
+CatalogFile = VirtualAudioDriver.cat
+PnpLockDown = 1
+
+[SourceDisksNames]
+222="Virtual Audio Device Driver Disk","",222
+
+[SourceDisksFiles]
+VirtualAudioDriver.sys=222
+
+[SignatureAttributes]
+VirtualAudioDriver.sys=SignatureAttributes.DRM
+
+[SignatureAttributes.DRM]
+DRMLevel=1300
+
+[SignatureAttributes.PETrust]
+PETrust=true
+
+[Manufacturer]
+%MfgName%=VAD,NT$ARCH$.10.0...22000
+
+[VAD.NT$ARCH$.10.0...22000]
+%VAD.DeviceDesc%=VAD_Install, ROOT\VirtualAudioDevice
+
+[DestinationDirs]
+VAD_Install.CopyList=13
+
+[VAD_Install.CopyList]
+VirtualAudioDriver.sys
+
+[VAD_Install.AddReg]
+HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
+HKR,,Driver,,VirtualAudioDriver.sys
+HKR,PowerSettings,SingleComponentMultiFxStates,3,1,0,0,0
+HKR,PowerSettings,ConservationIdleTime,3,3,0,0,0
+HKR,PowerSettings,PerformanceIdleTime,3,3,0,0,0
+HKR,PowerSettings,IdlePowerState,3,3,0,0,0
+HKR,Drivers,SubClasses,,"wave,midi,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%VAD.DeviceDesc%
+HKR,Drivers\mixer\wdmaud.drv,Description,,%VAD.DeviceDesc%
+
+[VAD.I.WaveVirtualHeadphones]
+AddReg=VAD.I.WaveVirtualHeadphones.AddReg
+
+[VAD.I.WaveVirtualHeadphones.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%VAD.WaveVirtualHeadphones.Name%
+
+[VAD.I.TopologyVirtualHeadphones]
+AddReg=VAD.I.TopologyVirtualHeadphones.AddReg
+
+[VAD.I.TopologyVirtualHeadphones.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%VAD.TopologyVirtualHeadphones.Name%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+
+[VAD_Install.NT]
+Include=ks.inf,wdmaudio.inf
+Needs=KS.Registration,WDMAUDIO.Registration
+CopyFiles=VAD_Install.CopyList
+AddReg=VAD_Install.AddReg
+
+[VAD_Install.NT.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%, %KSNAME_WaveVirtualHeadphones%, VAD.I.WaveVirtualHeadphones
+AddInterface=%KSCATEGORY_RENDER%, %KSNAME_WaveVirtualHeadphones%, VAD.I.WaveVirtualHeadphones
+AddInterface=%KSCATEGORY_REALTIME%, %KSNAME_WaveVirtualHeadphones%, VAD.I.WaveVirtualHeadphones
+AddInterface=%KSCATEGORY_AUDIO%, %KSNAME_TopologyVirtualHeadphones%, VAD.I.TopologyVirtualHeadphones
+AddInterface=%KSCATEGORY_TOPOLOGY%, %KSNAME_TopologyVirtualHeadphones%, VAD.I.TopologyVirtualHeadphones
+
+[VAD_Install.NT.Services]
+AddService=VirtualAudioDriver,0x00000002,VirtualAudioDriver_Service
+
+[VirtualAudioDriver_Service]
+DisplayName=%VAD.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\VirtualAudioDriver.sys
+
+[VAD_Install.NT.HW]
+AddReg=VAD.Hardware.AddReg
+
+[VAD.Hardware.AddReg]
+HKR,,DeviceType,0x10001,0x0000001D
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GRGWGX;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;RC)"
+
+[VAD_Install.NT.Wdf]
+KmdfService=VirtualAudioDriver,VAD_Install.Wdf
+
+[VAD_Install.Wdf]
+KmdfLibraryVersion=$KMDFVERSION$
+
+[Strings]
+KSNAME_WaveVirtualHeadphones="WaveVirtualHeadphones"
+KSNAME_TopologyVirtualHeadphones="TopologyVirtualHeadphones"
+Proxy.CLSID="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER="{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"
+KSNODETYPE_ANY="{00000000-0000-0000-0000-000000000000}"
+PKEY_AudioEndpoint_Association="{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
+PKEY_AudioEndpoint_Supports_EventDriven_Mode="{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+ProviderName="Virtual Audio Device Project"
+MfgName="Virtual Audio Device Project"
+VAD.DeviceDesc="Virtual Headphones"
+VAD.ServiceDesc="Virtual Audio Device WaveRT Driver"
+VAD.WaveVirtualHeadphones.Name="Virtual Headphones Wave"
+VAD.TopologyVirtualHeadphones.Name="Virtual Headphones Topology"
