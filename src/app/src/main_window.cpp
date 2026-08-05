@@ -1,0 +1,505 @@
+#include "main_window.hpp"
+
+#include <Windows.h>
+
+#include <array>
+
+#include <QtCore/QMetaObject>
+#include <QtCore/QString>
+#include <QtCore/QTimer>
+#include <QtWidgets/QFrame>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QProgressBar>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QToolButton>
+#include <QtWidgets/QVBoxLayout>
+
+#include <vad/product.hpp>
+
+namespace vad::app {
+namespace {
+
+constexpr DWORD ipc_timeout_ms = 2'000;
+
+QString format_hresult(const HRESULT result) {
+    std::array<wchar_t, 512> buffer{};
+    const DWORD length = FormatMessageW(
+        FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr,
+        static_cast<DWORD>(result),
+        0,
+        buffer.data(),
+        static_cast<DWORD>(buffer.size()),
+        nullptr);
+
+    QString description;
+    if (length != 0) {
+        description = QString::fromWCharArray(buffer.data(), static_cast<qsizetype>(length)).trimmed();
+    }
+
+    const QString code = QStringLiteral("0x%1").arg(
+        static_cast<quint32>(result),
+        8,
+        16,
+        QLatin1Char('0'));
+    return description.isEmpty()
+        ? code.toUpper()
+        : QStringLiteral("%1 — %2").arg(code.toUpper(), description);
+}
+
+bool is_service_unavailable(const HRESULT result) noexcept {
+    return result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        result == HRESULT_FROM_WIN32(ERROR_PIPE_BUSY) ||
+        result == HRESULT_FROM_WIN32(ERROR_SEM_TIMEOUT) ||
+        result == HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+}
+
+QString command_progress_text(const ipc::Command command) {
+    switch (command) {
+    case ipc::Command::enable:
+        return QStringLiteral("Создаём виртуальные наушники…");
+    case ipc::Command::disable:
+        return QStringLiteral("Отключаем виртуальные наушники…");
+    case ipc::Command::status:
+        return QStringLiteral("Проверяем состояние службы…");
+    }
+
+    return QStringLiteral("Выполняем операцию…");
+}
+
+}  // namespace
+
+MainWindow::MainWindow(const bool auto_refresh, QWidget* const parent)
+    : QWidget{parent} {
+    worker_pool_.setMaxThreadCount(1);
+    worker_pool_.setExpiryTimeout(10'000);
+
+    setObjectName(QStringLiteral("rootWindow"));
+    build_interface();
+    apply_device_state(DeviceState::off);
+    setWindowTitle(QStringLiteral("Virtual Audio Device"));
+    setMinimumSize(620, 520);
+    resize(680, 560);
+
+    if (auto_refresh) {
+        QTimer::singleShot(0, this, [this] {
+            dispatch(ipc::Command::status);
+        });
+    }
+}
+
+MainWindow::~MainWindow() {
+    worker_pool_.clear();
+    worker_pool_.waitForDone();
+}
+
+void MainWindow::build_interface() {
+    setStyleSheet(QStringLiteral(R"(
+        QWidget {
+            color: #e8eef9;
+            font-size: 14px;
+        }
+        QWidget#rootWindow { background: #0b1220; }
+        QLabel { background: transparent; }
+        QFrame#headerCard, QFrame#statusCard, QFrame#formatCard {
+            background: #121c2e;
+            border: 1px solid #22314a;
+            border-radius: 16px;
+        }
+        QLabel#logo {
+            background: #2477f3;
+            border-radius: 22px;
+            color: white;
+            font-size: 25px;
+            font-weight: 700;
+        }
+        QLabel#title {
+            color: #ffffff;
+            font-size: 23px;
+            font-weight: 700;
+        }
+        QLabel#subtitle, QLabel#muted, QLabel#footer {
+            color: #8fa1ba;
+        }
+        QLabel#statusTitle {
+            color: #ffffff;
+            font-size: 20px;
+            font-weight: 650;
+        }
+        QLabel#statusDetail {
+            color: #a9b8cc;
+            font-size: 14px;
+        }
+        QLabel#chip {
+            background: #18263d;
+            border: 1px solid #2a3d5d;
+            border-radius: 10px;
+            color: #c9d6e8;
+            padding: 7px 11px;
+        }
+        QLabel#error {
+            background: #321922;
+            border: 1px solid #713043;
+            border-radius: 10px;
+            color: #ffb8c4;
+            padding: 10px 12px;
+        }
+        QPushButton {
+            border: 0;
+            border-radius: 11px;
+            font-size: 15px;
+            font-weight: 650;
+            min-height: 44px;
+            padding: 0 22px;
+        }
+        QPushButton#enableButton {
+            background: #2477f3;
+            color: white;
+        }
+        QPushButton#enableButton:hover { background: #3686ff; }
+        QPushButton#disableButton {
+            background: #25344c;
+            color: #eef4ff;
+        }
+        QPushButton#disableButton:hover { background: #30425f; }
+        QPushButton:disabled {
+            background: #182235;
+            color: #60718a;
+        }
+        QPushButton#enableButton:disabled, QPushButton#disableButton:disabled {
+            background: #182235;
+            color: #60718a;
+        }
+        QToolButton {
+            background: #1b2940;
+            border: 1px solid #2b3c59;
+            border-radius: 9px;
+            color: #b8c6da;
+            min-height: 34px;
+            padding: 0 12px;
+        }
+        QToolButton:hover { background: #243550; }
+        QToolButton:disabled { color: #596981; }
+        QProgressBar {
+            background: #18243a;
+            border: 0;
+            border-radius: 2px;
+            max-height: 4px;
+            min-height: 4px;
+        }
+        QProgressBar::chunk { background: #2477f3; border-radius: 2px; }
+    )"));
+
+    auto* const root = new QVBoxLayout{this};
+    root->setContentsMargins(28, 26, 28, 22);
+    root->setSpacing(16);
+
+    auto* const header = new QFrame;
+    header->setObjectName(QStringLiteral("headerCard"));
+    auto* const header_layout = new QHBoxLayout{header};
+    header_layout->setContentsMargins(18, 16, 18, 16);
+    header_layout->setSpacing(14);
+
+    auto* const logo = new QLabel{QStringLiteral("♪")};
+    logo->setObjectName(QStringLiteral("logo"));
+    logo->setAlignment(Qt::AlignCenter);
+    logo->setFixedSize(44, 44);
+    header_layout->addWidget(logo);
+
+    auto* const heading = new QVBoxLayout;
+    heading->setSpacing(1);
+    auto* const title = new QLabel{QStringLiteral("Virtual Audio Device")};
+    title->setObjectName(QStringLiteral("title"));
+    auto* const subtitle = new QLabel{QStringLiteral("Локальные виртуальные наушники для Windows 11")};
+    subtitle->setObjectName(QStringLiteral("subtitle"));
+    heading->addWidget(title);
+    heading->addWidget(subtitle);
+    header_layout->addLayout(heading, 1);
+
+    refresh_button_ = new QToolButton;
+    refresh_button_->setText(QStringLiteral("Обновить"));
+    refresh_button_->setToolTip(QStringLiteral("Запросить текущее состояние службы"));
+    connect(refresh_button_, &QToolButton::clicked, this, [this] {
+        dispatch(ipc::Command::status);
+    });
+    header_layout->addWidget(refresh_button_);
+    root->addWidget(header);
+
+    auto* const status_card = new QFrame;
+    status_card->setObjectName(QStringLiteral("statusCard"));
+    auto* const status_layout = new QVBoxLayout{status_card};
+    status_layout->setContentsMargins(22, 20, 22, 20);
+    status_layout->setSpacing(10);
+
+    auto* const status_row = new QHBoxLayout;
+    status_row->setSpacing(12);
+    status_dot_ = new QLabel;
+    status_dot_->setFixedSize(14, 14);
+    status_row->addWidget(status_dot_, 0, Qt::AlignTop);
+
+    auto* const status_copy = new QVBoxLayout;
+    status_copy->setSpacing(4);
+    status_title_ = new QLabel;
+    status_title_->setObjectName(QStringLiteral("statusTitle"));
+    status_detail_ = new QLabel;
+    status_detail_->setObjectName(QStringLiteral("statusDetail"));
+    status_detail_->setWordWrap(true);
+    status_copy->addWidget(status_title_);
+    status_copy->addWidget(status_detail_);
+    status_row->addLayout(status_copy, 1);
+    status_layout->addLayout(status_row);
+
+    progress_ = new QProgressBar;
+    progress_->setRange(0, 0);
+    progress_->setTextVisible(false);
+    progress_->hide();
+    status_layout->addWidget(progress_);
+
+    error_label_ = new QLabel;
+    error_label_->setObjectName(QStringLiteral("error"));
+    error_label_->setWordWrap(true);
+    error_label_->hide();
+    status_layout->addWidget(error_label_);
+    root->addWidget(status_card);
+
+    auto* const format_card = new QFrame;
+    format_card->setObjectName(QStringLiteral("formatCard"));
+    auto* const format_layout = new QVBoxLayout{format_card};
+    format_layout->setContentsMargins(20, 16, 20, 16);
+    format_layout->setSpacing(10);
+    auto* const format_title = new QLabel{QStringLiteral("Формат виртуального endpoint")};
+    format_title->setObjectName(QStringLiteral("muted"));
+    format_layout->addWidget(format_title);
+
+    auto* const chips = new QHBoxLayout;
+    chips->setSpacing(8);
+    for (const QString& text : {
+             QStringLiteral("Стерео"),
+             QStringLiteral("96 кГц"),
+             QStringLiteral("Float32"),
+             QStringLiteral("Shared mode")}) {
+        auto* const chip = new QLabel{text};
+        chip->setObjectName(QStringLiteral("chip"));
+        chip->setAlignment(Qt::AlignCenter);
+        chips->addWidget(chip);
+    }
+    chips->addStretch(1);
+    format_layout->addLayout(chips);
+    root->addWidget(format_card);
+
+    auto* const actions = new QHBoxLayout;
+    actions->setSpacing(10);
+    enable_button_ = new QPushButton{QStringLiteral("Включить устройство")};
+    enable_button_->setObjectName(QStringLiteral("enableButton"));
+    enable_button_->setAccessibleName(QStringLiteral("Включить виртуальные наушники"));
+    connect(enable_button_, &QPushButton::clicked, this, [this] {
+        dispatch(ipc::Command::enable);
+    });
+    actions->addWidget(enable_button_, 1);
+
+    disable_button_ = new QPushButton{QStringLiteral("Выключить")};
+    disable_button_->setObjectName(QStringLiteral("disableButton"));
+    disable_button_->setAccessibleName(QStringLiteral("Выключить виртуальные наушники"));
+    connect(disable_button_, &QPushButton::clicked, this, [this] {
+        dispatch(ipc::Command::disable);
+    });
+    actions->addWidget(disable_button_);
+    root->addLayout(actions);
+    root->addStretch(1);
+
+    auto* const footer = new QLabel{
+        QStringLiteral("IPC v1  •  управление только на этом ПК  •  BitLocker не изменяется")};
+    footer->setObjectName(QStringLiteral("footer"));
+    footer->setAlignment(Qt::AlignCenter);
+    root->addWidget(footer);
+}
+
+void MainWindow::dispatch(const ipc::Command command) {
+    if (busy_) {
+        return;
+    }
+
+    set_busy(true, command);
+    const ipc::Request request = ipc::make_request(command, next_request_id_++);
+    worker_pool_.start([this, command, request] {
+        const ipc::Client client{product::control_pipe_name.data()};
+        const ipc::ClientResult result = client.transact(request, ipc_timeout_ms);
+
+        QMetaObject::invokeMethod(
+            this,
+            [this, command, result] {
+                apply_result(command, result);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::apply_result(
+    const ipc::Command command,
+    const ipc::ClientResult& result) {
+    set_busy(false);
+
+    if (FAILED(result.transport_result)) {
+        show_transport_error(result.transport_result);
+        return;
+    }
+
+    const auto state = static_cast<DeviceState>(result.response.device_state);
+    apply_device_state(state);
+
+    const auto status = static_cast<ipc::Status>(result.response.status);
+    if (status == ipc::Status::ok) {
+        clear_error();
+    } else {
+        show_protocol_error(result.response);
+    }
+
+    if (state == DeviceState::creating || state == DeviceState::stopping) {
+        schedule_refresh();
+    }
+
+    if (command != ipc::Command::status && status == ipc::Status::ok) {
+        QTimer::singleShot(250, this, [this] {
+            if (!busy_) {
+                dispatch(ipc::Command::status);
+            }
+        });
+    }
+}
+
+void MainWindow::apply_device_state(const DeviceState state) {
+    QString dot_color;
+    switch (state) {
+    case DeviceState::off:
+        dot_color = QStringLiteral("#6f819b");
+        status_title_->setText(QStringLiteral("Устройство выключено"));
+        status_detail_->setText(QStringLiteral(
+            "Virtual Headphones сейчас не создано. Служба готова принять команду включения."));
+        enable_button_->setEnabled(!busy_);
+        disable_button_->setEnabled(false);
+        break;
+    case DeviceState::creating:
+        dot_color = QStringLiteral("#f0b64c");
+        status_title_->setText(QStringLiteral("Устройство создаётся"));
+        status_detail_->setText(QStringLiteral(
+            "Windows выполняет PnP-инициализацию Virtual Headphones."));
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case DeviceState::active:
+        dot_color = QStringLiteral("#38cf82");
+        status_title_->setText(QStringLiteral("Устройство включено"));
+        status_detail_->setText(QStringLiteral(
+            "Software device активно. Готовность аудио endpoint будет проверяться отдельным уведомлением Windows."));
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(!busy_);
+        break;
+    case DeviceState::stopping:
+        dot_color = QStringLiteral("#f0b64c");
+        status_title_->setText(QStringLiteral("Устройство отключается"));
+        status_detail_->setText(QStringLiteral("Служба закрывает PnP handle и освобождает endpoint."));
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case DeviceState::faulted:
+        dot_color = QStringLiteral("#f05d72");
+        status_title_->setText(QStringLiteral("Ошибка устройства"));
+        status_detail_->setText(QStringLiteral(
+            "Последняя попытка создания завершилась ошибкой. Повторное включение выполнит безопасный retry."));
+        enable_button_->setEnabled(!busy_);
+        disable_button_->setEnabled(false);
+        break;
+    }
+
+    status_dot_->setStyleSheet(QStringLiteral(
+        "background: %1; border: 3px solid %1; border-radius: 7px;").arg(dot_color));
+}
+
+void MainWindow::show_transport_error(const HRESULT result) {
+    status_dot_->setStyleSheet(QStringLiteral(
+        "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+    status_title_->setText(QStringLiteral("Служба недоступна"));
+    status_detail_->setText(is_service_unavailable(result)
+        ? QStringLiteral(
+              "VirtualAudioService не установлена или не запущена. На текущем этапе это ожидаемое состояние.")
+        : QStringLiteral("Не удалось связаться с локальной службой управления."));
+    enable_button_->setEnabled(false);
+    disable_button_->setEnabled(false);
+    show_error(format_hresult(result));
+}
+
+void MainWindow::show_protocol_error(const ipc::Response& response) {
+    const auto status = static_cast<ipc::Status>(response.status);
+    QString message;
+    switch (status) {
+    case ipc::Status::invalid_request:
+        message = QStringLiteral("Служба отклонила некорректный запрос IPC.");
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case ipc::Status::unsupported_version:
+        message = QStringLiteral("Версия приложения несовместима с протоколом службы.");
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case ipc::Status::access_denied:
+        message = QStringLiteral("Служба отклонила identity текущего пользователя.");
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case ipc::Status::device_error:
+        message = QStringLiteral("Windows не смогла изменить состояние устройства.");
+        break;
+    case ipc::Status::service_stopping:
+        message = QStringLiteral("Служба завершает работу. Повторите запрос после её запуска.");
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case ipc::Status::transport_error:
+        message = QStringLiteral("Служба сообщила об ошибке транспорта IPC.");
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        break;
+    case ipc::Status::ok:
+        return;
+    }
+
+    const auto native_error = static_cast<HRESULT>(response.native_error);
+    if (FAILED(native_error)) {
+        message += QStringLiteral("\n") + format_hresult(native_error);
+    }
+    show_error(message);
+}
+
+void MainWindow::show_error(const QString& message) {
+    error_label_->setText(message);
+    error_label_->show();
+}
+
+void MainWindow::clear_error() {
+    error_label_->clear();
+    error_label_->hide();
+}
+
+void MainWindow::set_busy(const bool busy, const ipc::Command command) {
+    busy_ = busy;
+    progress_->setVisible(busy);
+    refresh_button_->setEnabled(!busy);
+
+    if (busy) {
+        enable_button_->setEnabled(false);
+        disable_button_->setEnabled(false);
+        status_detail_->setText(command_progress_text(command));
+    }
+}
+
+void MainWindow::schedule_refresh() {
+    QTimer::singleShot(750, this, [this] {
+        if (!busy_) {
+            dispatch(ipc::Command::status);
+        }
+    });
+}
+
+}  // namespace vad::app

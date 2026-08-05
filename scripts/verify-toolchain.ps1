@@ -23,7 +23,10 @@ $requiredFiles = @(
     "$kitRoot\Lib\10.0.28000.0\km\x64\portcls.lib",
     "$kitRoot\bin\10.0.28000.0\x64\stampinf.exe",
     "$QtRoot\bin\Qt6Core.dll",
+    "$QtRoot\bin\Qt6Widgets.dll",
     "$QtRoot\lib\Qt6Core.lib",
+    "$QtRoot\lib\Qt6Widgets.lib",
+    "$QtRoot\lib\Qt6EntryPoint.lib",
     "$QtRoot\plugins\platforms\qwindows.dll"
 )
 
@@ -52,6 +55,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "Qt compatibility smoke test failed with exit code $LASTEXITCODE."
 }
 
+$virtualAudioApp = Join-Path $repositoryRoot "out\$Configuration\x64\VirtualAudioApp.exe"
+$appProcess = Start-Process -FilePath $virtualAudioApp -ArgumentList "--smoke-test" -WindowStyle Hidden -Wait -PassThru
+if ($appProcess.ExitCode -ne 0) {
+    throw "VirtualAudioApp smoke test failed with exit code $($appProcess.ExitCode)."
+}
+
 $lifecycleTests = Join-Path $repositoryRoot "out\$Configuration\x64\DeviceLifecycleTests.exe"
 & $lifecycleTests
 if ($LASTEXITCODE -ne 0) {
@@ -64,4 +73,4 @@ if ($LASTEXITCODE -ne 1063) {
     throw "Direct service launch returned $LASTEXITCODE instead of ERROR_FAILED_SERVICE_CONTROLLER_CONNECT (1063)."
 }
 
-Write-Host "MSVC v145, Windows SDK/WDK 28000, Qt 6.10.3 and user-mode lifecycle/IPC targets are ready."
+Write-Host "MSVC v145, Windows SDK/WDK 28000, Qt 6.10.3 and lifecycle/IPC/GUI targets are ready."

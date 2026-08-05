@@ -11,7 +11,7 @@
 </div>
 
 > [!IMPORTANT]
-> Минимальный WaveRT-драйвер M1 уже собирается. В M2 готовы каркас Windows-службы, управляемый жизненный цикл endpoint и защищённый локальный IPC для команд `status`, `enable` и `disable`. Драйвер и служба ещё не устанавливались на целевой ПК.
+> Минимальный WaveRT-драйвер M1 уже собирается. В M2 готовы каркас Windows-службы, управляемый жизненный цикл endpoint и защищённый локальный IPC для команд `status`, `enable` и `disable`. Первый Qt-клиент уже управляет этим контрактом без блокировки интерфейса. Драйвер и служба ещё не устанавливались на целевой ПК.
 
 ## Задача проекта
 
@@ -133,6 +133,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-toolcha
 ```powershell
 .\out\Release\x64\DeviceLifecycleTests.exe
 ```
+
+Запуск Qt-интерфейса с локальными runtime-настройками, без установки и прав администратора:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Configuration Release
+```
+
+Пока служба не установлена, приложение ожидаемо показывает `Служба недоступна` и оставляет команды устройства заблокированными.
 
 Отдельная сборка драйверного пакета без Qt:
 
