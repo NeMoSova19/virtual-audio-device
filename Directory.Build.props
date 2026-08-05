@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
   <PropertyGroup Label="Virtual Audio Device toolchain">
+    <VADRepositoryRoot>$(MSBuildThisFileDirectory)</VADRepositoryRoot>
     <PlatformToolset Condition="'$(PlatformToolset)' == ''">v145</PlatformToolset>
     <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.28000.0</WindowsTargetPlatformVersion>
     <PreferredToolArchitecture>x64</PreferredToolArchitecture>

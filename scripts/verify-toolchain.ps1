@@ -52,4 +52,16 @@ if ($LASTEXITCODE -ne 0) {
     throw "Qt compatibility smoke test failed with exit code $LASTEXITCODE."
 }
 
-Write-Host "MSVC v145, Windows SDK/WDK 28000 and Qt 6.10.3 are ready."
+$lifecycleTests = Join-Path $repositoryRoot "out\$Configuration\x64\DeviceLifecycleTests.exe"
+& $lifecycleTests
+if ($LASTEXITCODE -ne 0) {
+    throw "Device lifecycle tests failed with exit code $LASTEXITCODE."
+}
+
+$serviceExecutable = Join-Path $repositoryRoot "out\$Configuration\x64\VirtualAudioService.exe"
+& $serviceExecutable
+if ($LASTEXITCODE -ne 1063) {
+    throw "Direct service launch returned $LASTEXITCODE instead of ERROR_FAILED_SERVICE_CONTROLLER_CONNECT (1063)."
+}
+
+Write-Host "MSVC v145, Windows SDK/WDK 28000, Qt 6.10.3 and user-mode lifecycle targets are ready."

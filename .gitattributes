@@ -17,6 +17,7 @@
 *.targets text eol=crlf
 *.cpp text eol=crlf
 *.h text eol=crlf
+*.hpp text eol=crlf
 *.inx text eol=crlf
 *.inf text eol=crlf
 *.rc text eol=crlf
