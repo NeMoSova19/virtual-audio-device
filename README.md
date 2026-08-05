@@ -1,0 +1,134 @@
+<div align="center">
+
+# Virtual Audio Device
+
+### Виртуальные наушники для Windows 11
+
+Маршрутизация, сквозной вывод и несжатая запись системного звука — в одном локальном приложении.
+
+`Windows 11 x64` · `C++ /std:c++latest` · `Qt 6` · `WASAPI` · `WaveRT`
+
+</div>
+
+> [!IMPORTANT]
+> Проект находится на стадии подготовки инфраструктуры. Рабочего драйвера и установочного пакета пока нет.
+
+## Задача проекта
+
+Virtual Audio Device создаёт в Windows программное устройство вывода **Virtual Headphones**. Приложения направляют в него звук так же, как в обычные наушники, после чего поток можно:
+
+- записать без сжатия;
+- передать на выбранные физические динамики или наушники;
+- обработать без риска отправить его обратно в виртуальное устройство;
+- остановить вместе с удалением виртуального endpoint из списка устройств.
+
+Целевая машина проекта:
+
+- Windows 11 Home Single Language 25H2, x64;
+- основной формат: stereo, 96 kHz, IEEE Float 32-bit;
+- целевая задержка сквозного вывода: 20–50 ms;
+- локальная установка на один ПК с test-signed драйвером.
+
+## Архитектура
+
+```mermaid
+flowchart LR
+    Apps["Приложения Windows"] --> Mixer["Windows Audio Engine"]
+    Mixer --> Driver["Virtual Headphones<br/>WaveRT driver"]
+    Driver --> Loopback["WASAPI loopback"]
+    Loopback --> Recorder["WAV / RF64 recorder"]
+    Loopback --> Buffer["Ring buffer + drift control"]
+    Buffer --> Output["Физическое устройство"]
+
+    UI["Qt 6 application"] --> Service["Windows service"]
+    Service --> PnP["Software Device API"]
+    PnP --> Driver
+```
+
+Проект разделён на kernel-mode и user-mode части:
+
+- **VirtualAudioDriver** — WaveRT endpoint виртуальных наушников;
+- **VirtualAudioService** — привилегированное управление жизненным циклом PnP-устройства;
+- **AudioEngine** — WASAPI loopback, буферизация, ресемплинг, сквозной вывод и запись;
+- **VirtualAudioApp** — графический интерфейс Qt и системный трей;
+- **Shared** — общие типы, сообщения IPC, конфигурация и диагностика.
+
+Подробности находятся в [описании архитектуры](docs/ARCHITECTURE.md).
+
+## Планируемые возможности
+
+- Динамическое появление и исчезновение `Virtual Headphones`.
+- Stereo 96 kHz с внутренним форматом Float32.
+- Сквозной вывод на явно выбранный физический endpoint.
+- Защита от выбора виртуального устройства в качестве назначения.
+- Компенсация рассинхронизации виртуального и физического аудиотактов.
+- Запись WAV PCM16, PCM24, Float32 и автоматический переход на RF64.
+- Реакция на отключение устройства, сон, пробуждение и смену формата.
+- Диагностика underrun, overrun, latency и потерь пакетов.
+
+Не входят в первую версию: ASIO, exclusive mode, многоканальный звук, сетевой транспорт и публичное распространение драйвера.
+
+## Технологии
+
+| Область | Решение |
+|---|---|
+| Компилятор | MSVC 19.51 / toolset v14.51 |
+| User-mode C++ | `/std:c++latest`, `/permissive-`, `/Zc:__cplusplus` |
+| Driver C++ | C++20, без исключений и RTTI |
+| GUI | Qt 6 Widgets |
+| Audio | Core Audio, WASAPI, `IAudioClient3` |
+| Driver | WDK, WaveRT, Software Device API |
+| Build | CMake для user-mode, Visual Studio/WDK project для драйвера |
+| Tests | unit, integration и отдельные driver-тесты |
+
+## Структура репозитория
+
+```text
+Virtual Audio Device/
+├── cmake/                      # Общие настройки CMake и MSVC
+├── docs/
+│   ├── ARCHITECTURE.md         # Границы компонентов и поток данных
+│   ├── ROADMAP.md              # Этапы реализации
+│   └── reports/                # Отчёты экспериментов и тестовых прогонов
+├── driver/
+│   ├── VirtualAudioDriver/     # Исходники kernel-mode драйвера
+│   └── package/                # INF и структура будущего driver package
+├── scripts/                    # Сборка, установка и диагностика
+├── src/
+│   ├── app/                    # Qt-приложение
+│   ├── audio_engine/           # WASAPI и обработка аудио
+│   ├── service/                # Windows-служба
+│   └── shared/                 # Общий user-mode код
+├── tests/
+│   ├── driver/
+│   ├── integration/
+│   └── unit/
+└── third_party/                # Сведения о внешних зависимостях
+```
+
+## Сборка
+
+Сборка пока намеренно не активирована: сначала требуется установить совместимый Windows Driver Kit и создать минимальный драйверный target. Текущий корневой `CMakeLists.txt` уже фиксирует правила компиляции user-mode компонентов.
+
+Планируемое окружение:
+
+1. Visual Studio Community 2026 с MSVC v14.51.
+2. Windows SDK 10.0.26100.
+3. Совместимый WDK и расширение WDK для Visual Studio.
+4. Qt 6 для MSVC x64.
+5. CMake и Ninja либо генератор Visual Studio.
+
+## Безопасность разработки
+
+Аудиодрайвер работает в ядре: ошибка способна вызвать BSOD. Перед первым развёртыванием будут проверены Secure Boot, BitLocker и возможность восстановления системы. Закрытые ключи подписи, сертификаты, собранные драйверы и аудиозаписи исключены из Git.
+
+## Документация
+
+- [Архитектура](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Правила ведения отчётов](docs/reports/README.md)
+- [Шаблон отчёта](docs/reports/REPORT_TEMPLATE.md)
+
+## Лицензия
+
+Лицензия проекта пока не выбрана. Код и файлы из Microsoft Windows Driver Samples должны сохранять исходные уведомления и использоваться в соответствии с их лицензией.

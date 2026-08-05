@@ -1,0 +1,79 @@
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+ipch/
+
+# CMake and build outputs
+/build/
+/build-*/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+
+# MSVC / linker outputs
+*.obj
+*.o
+*.pch
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.dll
+*.exe
+*.tlog
+*.lastbuildstate
+Debug/
+Release/
+RelWithDebInfo/
+MinSizeRel/
+x64/
+x86/
+ARM64/
+
+# Driver build and signing artifacts
+*.sys
+*.cat
+*.cer
+*.pfx
+*.pvk
+*.spc
+*.hlkx
+*.cab
+*.wrn
+*.err
+
+# Qt generated files
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+*.qmlc
+*.jsc
+.qmake.stash
+
+# Runtime data
+*.wav
+*.rf64
+*.pcm
+*.raw
+recordings/
+logs/
+crashdumps/
+*.dmp
+
+# Editors and operating system
+.idea/
+.vscode/
+*.swp
+*.tmp
+*.bak
+Thumbs.db
+Desktop.ini
+.DS_Store
