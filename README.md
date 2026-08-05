@@ -175,6 +175,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-signed
 
 Скрипт сначала проверяет CAT по kernel-mode policy и принадлежность INF/SYS каталогу, и только затем вызывает `pnputil`. Он не меняет BitLocker, Secure Boot, BCD или хранилища сертификатов. Актуальные требования Microsoft: [Kernel-mode code signing policy](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later-), [Driver signing requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-reqs), [Attestation signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-attestation).
 
+CAB для attestation submission собирается без изменения системы:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\prepare-attestation-cab.ps1 -Configuration Release
+```
+
+В CAB входят INF, SYS, текущий CAT для проверки организации и PDB. Microsoft при обработке создаёт новый подписанный каталог. Перед отправкой владелец Hardware Dev Center должен подписать CAB своим зарегистрированным EV-сертификатом.
+
 Полный откат регистрации службы выполняется из PowerShell администратора:
 
 ```powershell

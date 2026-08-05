@@ -23,6 +23,7 @@ Roadmap описывает порядок снижения технически�
 - [x] Объявить stereo 96 kHz Float32 mix format.
 - [x] Настроить test certificate и driver package.
 - [x] Подтвердить, что локальный WDK test certificate не проходит kernel-mode policy целевого ПК.
+- [x] Подготовить воспроизводимый CAB с INF/SYS/CAT/PDB для attestation submission.
 - [ ] Получить Microsoft dashboard-signed CAT через Hardware Dev Center.
 - [ ] Проверить install, enable, disable и uninstall.
 
