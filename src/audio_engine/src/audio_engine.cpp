@@ -3,6 +3,7 @@
 #include <vad/audio_engine.hpp>
 
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <propkey.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
@@ -11,10 +12,15 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <limits>
+#include <mutex>
 #include <new>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace vad::audio {
@@ -217,6 +223,14 @@ HRESULT enumerate_endpoints(
         }
         endpoint.name = endpoint_name(device.Get());
         endpoint.is_default = endpoint.id == default_id;
+        ComPtr<IAudioMeterInformation> meter;
+        if (SUCCEEDED(device->Activate(
+                __uuidof(IAudioMeterInformation),
+                CLSCTX_ALL,
+                nullptr,
+                reinterpret_cast<void**>(meter.GetAddressOf())))) {
+            static_cast<void>(meter->GetPeakValue(&endpoint.peak_value));
+        }
         endpoints.push_back(std::move(endpoint));
     }
     return S_OK;
@@ -496,6 +510,246 @@ HRESULT run_silent_loopback(
     return result;
 }
 
+struct CaptureControl final {
+    HANDLE stop_event{nullptr};
+    const std::atomic_bool* paused{nullptr};
+    void (*ready_callback)(void*, HRESULT){nullptr};
+    void* ready_context{nullptr};
+    bool ready_reported{false};
+};
+
+void report_capture_ready(
+    CaptureControl* const control,
+    const HRESULT result) noexcept {
+    if (control == nullptr || control->ready_reported) {
+        return;
+    }
+    control->ready_reported = true;
+    if (control->ready_callback != nullptr) {
+        control->ready_callback(control->ready_context, result);
+    }
+}
+
+HRESULT run_recording_loopback(
+    IMMDevice* const device,
+    const WAVEFORMATEX* const mix_format,
+    const std::uint32_t duration_ms,
+    LoopbackMetrics& metrics,
+    detail::WavFileWriter& writer,
+    RecordingReport& report,
+    CaptureControl* const control) noexcept {
+    ComPtr<IAudioClient3> render_audio;
+    HRESULT result = activate_audio_client3(device, render_audio);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IAudioClient3> loopback_audio;
+    result = activate_audio_client3(device, loopback_audio);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    EnginePeriod period;
+    result = query_engine_period(render_audio.Get(), mix_format, period);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    constexpr DWORD render_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    constexpr DWORD loopback_flags =
+        AUDCLNT_STREAMFLAGS_LOOPBACK |
+        AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+        AUDCLNT_STREAMFLAGS_NOPERSIST;
+    result = render_audio->InitializeSharedAudioStream(
+        render_flags,
+        period.selected_frames,
+        mix_format,
+        nullptr);
+    if (FAILED(result)) {
+        return result;
+    }
+    result = loopback_audio->Initialize(
+        AUDCLNT_SHAREMODE_SHARED,
+        loopback_flags,
+        0,
+        0,
+        mix_format,
+        nullptr);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    result = render_audio->GetBufferSize(&metrics.buffer_frames);
+    if (FAILED(result)) {
+        return result;
+    }
+
+    const UniqueHandle render_event{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+    if (render_event.get() == nullptr) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    const UniqueHandle capture_event{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+    if (capture_event.get() == nullptr) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    result = render_audio->SetEventHandle(render_event.get());
+    if (FAILED(result)) {
+        return result;
+    }
+    result = loopback_audio->SetEventHandle(capture_event.get());
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IAudioRenderClient> render_client;
+    result = render_audio->GetService(
+        __uuidof(IAudioRenderClient),
+        reinterpret_cast<void**>(render_client.GetAddressOf()));
+    if (FAILED(result)) {
+        return result;
+    }
+
+    ComPtr<IAudioCaptureClient> capture_client;
+    result = loopback_audio->GetService(
+        __uuidof(IAudioCaptureClient),
+        reinterpret_cast<void**>(capture_client.GetAddressOf()));
+    if (FAILED(result)) {
+        return result;
+    }
+
+    result = fill_silence(render_audio.Get(), render_client.Get(), metrics.buffer_frames);
+    if (FAILED(result)) {
+        return result;
+    }
+    result = loopback_audio->Start();
+    if (FAILED(result)) {
+        return result;
+    }
+    result = render_audio->Start();
+    if (FAILED(result)) {
+        static_cast<void>(loopback_audio->Stop());
+        return result;
+    }
+    report_capture_ready(control, S_OK);
+
+    metrics.duration_ms = duration_ms;
+    const ULONGLONG started_at = GetTickCount64();
+    const ULONGLONG deadline = duration_ms == 0
+        ? 0
+        : started_at + duration_ms;
+
+    for (;;) {
+        const ULONGLONG now = GetTickCount64();
+        if (deadline != 0 && now >= deadline) {
+            break;
+        }
+
+        DWORD timeout = 250;
+        if (deadline != 0) {
+            timeout = static_cast<DWORD>(std::min<ULONGLONG>(
+                deadline - now,
+                timeout));
+        }
+
+        DWORD wait_result = WAIT_TIMEOUT;
+        bool render_ready = false;
+        bool capture_ready = false;
+        if (control != nullptr && control->stop_event != nullptr) {
+            const HANDLE wait_handles[] = {
+                control->stop_event,
+                render_event.get(),
+                capture_event.get()};
+            wait_result = WaitForMultipleObjects(3, wait_handles, FALSE, timeout);
+            if (wait_result == WAIT_OBJECT_0) {
+                break;
+            }
+            if (wait_result == WAIT_OBJECT_0 + 1) {
+                render_ready = true;
+            } else if (wait_result == WAIT_OBJECT_0 + 2) {
+                capture_ready = true;
+            }
+        } else {
+            const HANDLE wait_handles[] = {render_event.get(), capture_event.get()};
+            wait_result = WaitForMultipleObjects(2, wait_handles, FALSE, timeout);
+            if (wait_result == WAIT_OBJECT_0) {
+                render_ready = true;
+            } else if (wait_result == WAIT_OBJECT_0 + 1) {
+                capture_ready = true;
+            }
+        }
+
+        if (wait_result == WAIT_FAILED) {
+            result = HRESULT_FROM_WIN32(GetLastError());
+            break;
+        }
+        if (!render_ready && !capture_ready && wait_result != WAIT_TIMEOUT) {
+            result = E_UNEXPECTED;
+            break;
+        }
+
+        if (render_ready || wait_result == WAIT_TIMEOUT) {
+            result = fill_silence(
+                render_audio.Get(),
+                render_client.Get(),
+                metrics.buffer_frames);
+            if (FAILED(result)) {
+                break;
+            }
+        }
+
+        if (!capture_ready && wait_result != WAIT_TIMEOUT) {
+            continue;
+        }
+
+        const bool paused = control != nullptr &&
+            control->paused != nullptr &&
+            control->paused->load(std::memory_order_acquire);
+        const std::uint64_t frames_before = metrics.frames;
+        result = drain_capture(
+            capture_client.Get(),
+            mix_format->nBlockAlign,
+            paused ? nullptr : &writer,
+            metrics);
+        if (paused) {
+            report.paused_frames += metrics.frames - frames_before;
+        }
+        if (FAILED(result)) {
+            break;
+        }
+    }
+
+    if (SUCCEEDED(result)) {
+        const bool paused = control != nullptr &&
+            control->paused != nullptr &&
+            control->paused->load(std::memory_order_acquire);
+        const std::uint64_t frames_before = metrics.frames;
+        result = drain_capture(
+            capture_client.Get(),
+            mix_format->nBlockAlign,
+            paused ? nullptr : &writer,
+            metrics);
+        if (paused) {
+            report.paused_frames += metrics.frames - frames_before;
+        }
+    }
+
+    const HRESULT render_stop_result = render_audio->Stop();
+    const HRESULT loopback_stop_result = loopback_audio->Stop();
+    if (SUCCEEDED(result) && FAILED(render_stop_result)) {
+        result = render_stop_result;
+    }
+    if (SUCCEEDED(result) && FAILED(loopback_stop_result)) {
+        result = loopback_stop_result;
+    }
+    if (duration_ms == 0) {
+        const ULONGLONG elapsed = GetTickCount64() - started_at;
+        metrics.duration_ms = static_cast<std::uint32_t>(
+            std::min<ULONGLONG>(elapsed, std::numeric_limits<std::uint32_t>::max()));
+    }
+    return result;
+}
+
 HRESULT run_default_loopback_baseline_impl(
     const std::uint32_t duration_ms,
     BaselineReport& report) {
@@ -615,7 +869,8 @@ HRESULT enumerate_active_render_endpoints_impl(
 
 HRESULT record_loopback_to_wav_impl(
     const RecordingOptions& options,
-    RecordingReport& report) {
+    RecordingReport& report,
+    CaptureControl* const control = nullptr) {
     const ComApartment apartment;
     HRESULT result = apartment.usable_result();
     if (FAILED(result)) {
@@ -695,14 +950,14 @@ HRESULT record_loopback_to_wav_impl(
         return result;
     }
 
-    EnginePeriod period;
-    result = run_silent_loopback(
+    result = run_recording_loopback(
         source_device.Get(),
         mix_format,
         options.duration_ms,
-        period,
         report.loopback,
-        &writer);
+        writer,
+        report,
+        control);
 
     const HRESULT finalize_result = writer.finalize();
     report.data_bytes = writer.data_bytes();
@@ -747,6 +1002,235 @@ HRESULT record_loopback_to_wav(
         report = {};
         return E_FAIL;
     }
+}
+
+struct LoopbackRecordingSession::Impl final {
+    Impl()
+        : stop_event{CreateEventW(nullptr, TRUE, FALSE, nullptr)},
+          initialization_result{stop_event != nullptr
+              ? S_OK
+              : HRESULT_FROM_WIN32(GetLastError())} {}
+
+    ~Impl() {
+        if (worker.joinable()) {
+            SetEvent(stop_event);
+            worker.join();
+        }
+        if (stop_event != nullptr) {
+            CloseHandle(stop_event);
+        }
+    }
+
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+
+    static void capture_ready(void* const context, const HRESULT result) noexcept {
+        auto* const self = static_cast<Impl*>(context);
+        {
+            const std::scoped_lock lock{self->mutex};
+            self->start_result = result;
+            self->session_state.store(
+                SUCCEEDED(result)
+                    ? RecordingSessionState::recording
+                    : RecordingSessionState::faulted,
+                std::memory_order_release);
+        }
+        self->state_changed.notify_all();
+    }
+
+    void run(RecordingOptions options) noexcept {
+        RecordingReport local_report;
+        CaptureControl control;
+        control.stop_event = stop_event;
+        control.paused = &pause_requested;
+        control.ready_callback = &capture_ready;
+        control.ready_context = this;
+
+        HRESULT result = E_FAIL;
+        try {
+            result = record_loopback_to_wav_impl(options, local_report, &control);
+        } catch (const std::bad_alloc&) {
+            result = E_OUTOFMEMORY;
+        } catch (...) {
+            result = E_FAIL;
+        }
+
+        if (!control.ready_reported) {
+            capture_ready(this, result);
+        }
+
+        {
+            const std::scoped_lock lock{mutex};
+            final_result = result;
+            report = std::move(local_report);
+            session_state.store(
+                SUCCEEDED(result)
+                    ? RecordingSessionState::completed
+                    : RecordingSessionState::faulted,
+                std::memory_order_release);
+        }
+        state_changed.notify_all();
+    }
+
+    HANDLE stop_event{nullptr};
+    HRESULT initialization_result{E_PENDING};
+    std::atomic_bool pause_requested{false};
+    std::atomic<RecordingSessionState> session_state{RecordingSessionState::idle};
+    std::mutex mutex;
+    std::condition_variable state_changed;
+    std::thread worker;
+    HRESULT start_result{E_PENDING};
+    HRESULT final_result{E_PENDING};
+    RecordingReport report;
+};
+
+LoopbackRecordingSession::LoopbackRecordingSession()
+    : impl_{std::make_unique<Impl>()} {}
+
+LoopbackRecordingSession::~LoopbackRecordingSession() {
+    if (impl_ != nullptr) {
+        RecordingReport ignored;
+        static_cast<void>(stop(ignored));
+    }
+}
+
+HRESULT LoopbackRecordingSession::start(
+    const ContinuousRecordingOptions& options) noexcept {
+    if (impl_ == nullptr || options.output_path.empty()) {
+        return E_INVALIDARG;
+    }
+    if (FAILED(impl_->initialization_result)) {
+        return impl_->initialization_result;
+    }
+
+    const RecordingSessionState current = impl_->session_state.load(std::memory_order_acquire);
+    if (current == RecordingSessionState::starting ||
+        current == RecordingSessionState::recording ||
+        current == RecordingSessionState::paused ||
+        current == RecordingSessionState::stopping) {
+        return HRESULT_FROM_WIN32(ERROR_BUSY);
+    }
+    if (impl_->worker.joinable()) {
+        impl_->worker.join();
+    }
+
+    ResetEvent(impl_->stop_event);
+    impl_->pause_requested.store(false, std::memory_order_release);
+    {
+        const std::scoped_lock lock{impl_->mutex};
+        impl_->start_result = E_PENDING;
+        impl_->final_result = E_PENDING;
+        impl_->report = {};
+        impl_->session_state.store(RecordingSessionState::starting, std::memory_order_release);
+    }
+
+    RecordingOptions worker_options;
+    worker_options.source_endpoint_id = options.source_endpoint_id;
+    worker_options.output_path = options.output_path;
+    worker_options.duration_ms = 0;
+    try {
+        impl_->worker = std::thread{
+            [implementation = impl_.get(), options = std::move(worker_options)]() mutable {
+                implementation->run(std::move(options));
+            }};
+    } catch (const std::bad_alloc&) {
+        impl_->session_state.store(RecordingSessionState::faulted, std::memory_order_release);
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        impl_->session_state.store(RecordingSessionState::faulted, std::memory_order_release);
+        return E_FAIL;
+    }
+
+    std::unique_lock lock{impl_->mutex};
+    const bool ready = impl_->state_changed.wait_for(
+        lock,
+        std::chrono::seconds{10},
+        [this] {
+            return impl_->session_state.load(std::memory_order_acquire) !=
+                RecordingSessionState::starting;
+        });
+    if (!ready) {
+        SetEvent(impl_->stop_event);
+        lock.unlock();
+        impl_->worker.join();
+        impl_->session_state.store(RecordingSessionState::faulted, std::memory_order_release);
+        return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    }
+
+    const HRESULT result =
+        impl_->session_state.load(std::memory_order_acquire) == RecordingSessionState::faulted
+        ? impl_->final_result
+        : impl_->start_result;
+    lock.unlock();
+    if (FAILED(result) && impl_->worker.joinable()) {
+        impl_->worker.join();
+    }
+    return result;
+}
+
+HRESULT LoopbackRecordingSession::pause() noexcept {
+    if (impl_ == nullptr ||
+        impl_->session_state.load(std::memory_order_acquire) != RecordingSessionState::recording) {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+    impl_->pause_requested.store(true, std::memory_order_release);
+    RecordingSessionState expected = RecordingSessionState::recording;
+    if (!impl_->session_state.compare_exchange_strong(
+            expected,
+            RecordingSessionState::paused,
+            std::memory_order_acq_rel)) {
+        impl_->pause_requested.store(false, std::memory_order_release);
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+    return S_OK;
+}
+
+HRESULT LoopbackRecordingSession::resume() noexcept {
+    if (impl_ == nullptr ||
+        impl_->session_state.load(std::memory_order_acquire) != RecordingSessionState::paused) {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+    impl_->pause_requested.store(false, std::memory_order_release);
+    RecordingSessionState expected = RecordingSessionState::paused;
+    if (!impl_->session_state.compare_exchange_strong(
+            expected,
+            RecordingSessionState::recording,
+            std::memory_order_acq_rel)) {
+        impl_->pause_requested.store(true, std::memory_order_release);
+        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    }
+    return S_OK;
+}
+
+HRESULT LoopbackRecordingSession::stop(RecordingReport& report) noexcept {
+    report = {};
+    if (impl_ == nullptr) {
+        return E_POINTER;
+    }
+
+    const RecordingSessionState current = impl_->session_state.load(std::memory_order_acquire);
+    if (current == RecordingSessionState::idle) {
+        return S_FALSE;
+    }
+    if (current == RecordingSessionState::starting ||
+        current == RecordingSessionState::recording ||
+        current == RecordingSessionState::paused) {
+        impl_->session_state.store(RecordingSessionState::stopping, std::memory_order_release);
+        SetEvent(impl_->stop_event);
+    }
+    if (impl_->worker.joinable()) {
+        impl_->worker.join();
+    }
+
+    const std::scoped_lock lock{impl_->mutex};
+    report = impl_->report;
+    return impl_->final_result;
+}
+
+RecordingSessionState LoopbackRecordingSession::state() const noexcept {
+    return impl_ == nullptr
+        ? RecordingSessionState::faulted
+        : impl_->session_state.load(std::memory_order_acquire);
 }
 
 HRESULT run_default_loopback_baseline(

@@ -23,5 +23,11 @@
     <ClInclude Include="src\wav_file_writer.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClCompile Include="src\audio_ring_buffer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClInclude Include="src\audio_ring_buffer.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

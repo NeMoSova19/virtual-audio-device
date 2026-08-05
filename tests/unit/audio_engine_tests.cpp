@@ -2,6 +2,9 @@
 
 #include <vad/audio_engine.hpp>
 
+#include "audio_ring_buffer.hpp"
+
+#include <array>
 #include <iostream>
 
 namespace {
@@ -41,6 +44,70 @@ int wmain() {
         vad::audio::record_loopback_to_wav(recording_options, recording_report) ==
             E_INVALIDARG,
         L"recording with zero duration is rejected before creating a file");
+
+    vad::audio::LoopbackRecordingSession session;
+    vad::audio::ContinuousRecordingOptions continuous_options;
+    expect(
+        session.start(continuous_options) == E_INVALIDARG,
+        L"continuous recording without an output path is rejected");
+    expect(
+        FAILED(session.pause()),
+        L"an idle continuous recording cannot be paused");
+    expect(
+        session.stop(recording_report) == S_FALSE,
+        L"stopping an idle continuous recording is a no-op");
+
+    vad::audio::detail::AudioRingBuffer ring;
+    expect(
+        ring.initialize(0, 2) == E_INVALIDARG,
+        L"ring buffer rejects zero capacity");
+    expect(
+        SUCCEEDED(ring.initialize(4, 2)),
+        L"ring buffer initializes");
+    const std::array<BYTE, 6> first_frames{1, 2, 3, 4, 5, 6};
+    auto push_result = ring.push(first_frames.data(), 3, false);
+    expect(
+        push_result.written_frames == 3 && push_result.dropped_frames == 0,
+        L"ring buffer accepts frames without overflow");
+    std::array<BYTE, 8> popped{};
+    expect(
+        ring.pop(popped.data(), 2) == 2 &&
+            popped[0] == 1 && popped[1] == 2 &&
+            popped[2] == 3 && popped[3] == 4,
+        L"ring buffer pops frames in FIFO order");
+
+    const std::array<BYTE, 6> wrapped_frames{7, 8, 9, 10, 11, 12};
+    push_result = ring.push(wrapped_frames.data(), 3, false);
+    expect(
+        push_result.dropped_frames == 0 && ring.size_frames() == 4,
+        L"ring buffer writes across its wrap boundary");
+    popped.fill(0);
+    expect(
+        ring.pop(popped.data(), 4) == 4 &&
+            popped == std::array<BYTE, 8>{5, 6, 7, 8, 9, 10, 11, 12},
+        L"wrapped ring buffer data preserves FIFO order");
+
+    expect(
+        SUCCEEDED(ring.initialize(3, 1)),
+        L"ring buffer can be reinitialized");
+    const std::array<BYTE, 5> overflowing_frames{1, 2, 3, 4, 5};
+    push_result = ring.push(overflowing_frames.data(), 5, false);
+    std::array<BYTE, 3> newest{};
+    expect(
+        push_result.written_frames == 3 && push_result.dropped_frames == 2 &&
+            ring.pop(newest.data(), 3) == 3 &&
+            newest == std::array<BYTE, 3>{3, 4, 5},
+        L"overflow keeps the newest audio frames");
+
+    expect(
+        SUCCEEDED(ring.initialize(2, 2)) &&
+            ring.push(nullptr, 2, true).written_frames == 2,
+        L"ring buffer accepts explicit silence");
+    std::array<BYTE, 4> silence{1, 1, 1, 1};
+    expect(
+        ring.pop(silence.data(), 2) == 2 &&
+            silence == std::array<BYTE, 4>{0, 0, 0, 0},
+        L"explicit silence is zero-filled");
 
     vad::audio::LoopbackMetrics metrics;
     expect(!vad::audio::loopback_is_stable(metrics), L"empty metrics are not stable");

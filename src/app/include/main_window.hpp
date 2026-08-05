@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QString>
 #include <QtCore/QThreadPool>
 #include <QtGui/QColor>
@@ -17,6 +19,7 @@ class QLabel;
 class QPushButton;
 class QProgressBar;
 class QSystemTrayIcon;
+class QTimer;
 class QToolButton;
 
 namespace vad::app {
@@ -44,6 +47,17 @@ private:
         HRESULT result,
         const std::vector<audio::RenderEndpoint>& endpoints);
     void start_physical_recording();
+    void start_continuous_recording();
+    void apply_continuous_recording_start(HRESULT result, const QString& output_path);
+    void toggle_continuous_recording_pause();
+    void stop_continuous_recording();
+    void apply_continuous_recording_stop(
+        HRESULT result,
+        const audio::RecordingReport& report,
+        const QString& output_path);
+    void update_continuous_recording_status();
+    void update_recording_controls();
+    [[nodiscard]] QString choose_recording_path(const QString& name_prefix);
     void apply_physical_recording(
         HRESULT result,
         const audio::RecordingReport& report,
@@ -69,6 +83,9 @@ private:
     QLabel* error_label_{nullptr};
     QPushButton* enable_button_{nullptr};
     QPushButton* disable_button_{nullptr};
+    QPushButton* recording_start_button_{nullptr};
+    QPushButton* recording_pause_button_{nullptr};
+    QPushButton* recording_stop_button_{nullptr};
     QToolButton* refresh_button_{nullptr};
     QProgressBar* progress_{nullptr};
     QComboBox* endpoint_combo_{nullptr};
@@ -77,6 +94,12 @@ private:
     QAction* tray_enable_action_{nullptr};
     QAction* tray_disable_action_{nullptr};
     QAction* tray_refresh_action_{nullptr};
+    audio::LoopbackRecordingSession recording_session_;
+    QTimer* recording_status_timer_{nullptr};
+    QElapsedTimer recording_elapsed_;
+    qint64 recording_pause_started_ms_{0};
+    qint64 recording_paused_total_ms_{0};
+    QString continuous_output_path_;
     bool tray_notification_shown_{false};
     bool quit_requested_{false};
 };

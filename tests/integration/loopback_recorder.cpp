@@ -53,7 +53,7 @@ void print_usage() {
         << L"Usage:\n"
         << L"  LoopbackRecorder --list\n"
         << L"  LoopbackRecorder --output=<path.wav> [--duration-ms=10000] "
-           L"[--endpoint-id=<MMDevice id>]\n";
+           L"[--endpoint-id=<MMDevice id>] [--session] [--pause-ms=1000]\n";
 }
 
 int list_endpoints() {
@@ -71,18 +71,14 @@ int list_endpoints() {
                    << endpoint.is_default << L'\n';
         std::wcout << L"endpoint[" << index << L"].name=" << endpoint.name << L'\n';
         std::wcout << L"endpoint[" << index << L"].id=" << endpoint.id << L'\n';
+        std::wcout << L"endpoint[" << index << L"].peak=" << endpoint.peak_value << L'\n';
     }
     return 0;
 }
 
-int record(const vad::audio::RecordingOptions& options) {
-    vad::audio::RecordingReport report;
-    const HRESULT result = vad::audio::record_loopback_to_wav(options, report);
-    if (FAILED(result)) {
-        print_hresult(result);
-        return 1;
-    }
-
+void print_report(
+    const vad::audio::RecordingReport& report,
+    const std::wstring& output_path) {
     std::wcout << L"source_name=" << report.source_endpoint.name << L'\n';
     std::wcout << L"source_id=" << report.source_endpoint.id << L'\n';
     std::wcout << L"source_default=" << std::boolalpha
@@ -100,9 +96,63 @@ int record(const vad::audio::RecordingOptions& options) {
                << report.loopback.runtime_discontinuities << L'\n';
     std::wcout << L"timestamp_errors=" << report.loopback.timestamp_errors << L'\n';
     std::wcout << L"data_bytes=" << report.data_bytes << L'\n';
-    std::wcout << L"output=" << options.output_path << L'\n';
+    std::wcout << L"paused_frames=" << report.paused_frames << L'\n';
+    std::wcout << L"output=" << output_path << L'\n';
+}
+
+int record(const vad::audio::RecordingOptions& options) {
+    vad::audio::RecordingReport report;
+    const HRESULT result = vad::audio::record_loopback_to_wav(options, report);
+    if (FAILED(result)) {
+        print_hresult(result);
+        return 1;
+    }
+
+    print_report(report, options.output_path);
 
     return vad::audio::loopback_is_stable(report.loopback) ? 0 : 2;
+}
+
+int record_session(
+    const vad::audio::RecordingOptions& options,
+    const std::uint32_t pause_ms) {
+    vad::audio::ContinuousRecordingOptions session_options;
+    session_options.source_endpoint_id = options.source_endpoint_id;
+    session_options.output_path = options.output_path;
+
+    vad::audio::LoopbackRecordingSession session;
+    HRESULT result = session.start(session_options);
+    if (FAILED(result)) {
+        print_hresult(result);
+        return 1;
+    }
+
+    const std::uint32_t first_half = options.duration_ms / 2;
+    Sleep(first_half);
+    result = session.pause();
+    if (SUCCEEDED(result)) {
+        Sleep(pause_ms);
+        result = session.resume();
+    }
+    if (SUCCEEDED(result)) {
+        Sleep(options.duration_ms - first_half);
+    }
+
+    vad::audio::RecordingReport report;
+    const HRESULT stop_result = session.stop(report);
+    if (FAILED(result)) {
+        print_hresult(result);
+        return 1;
+    }
+    if (FAILED(stop_result)) {
+        print_hresult(stop_result);
+        return 1;
+    }
+
+    print_report(report, options.output_path);
+    return vad::audio::loopback_is_stable(report.loopback) && report.paused_frames != 0
+        ? 0
+        : 2;
 }
 
 }  // namespace
@@ -118,10 +168,13 @@ int wmain(const int argc, wchar_t* const argv[]) {
     vad::audio::RecordingOptions options;
     options.duration_ms = default_duration_ms;
     bool invalid_argument = false;
+    bool session_mode = false;
+    std::uint32_t pause_ms = 1'000;
 
     constexpr std::wstring_view output_prefix = L"--output=";
     constexpr std::wstring_view duration_prefix = L"--duration-ms=";
     constexpr std::wstring_view endpoint_prefix = L"--endpoint-id=";
+    constexpr std::wstring_view pause_prefix = L"--pause-ms=";
 
     for (int index = 1; index < argc; ++index) {
         const std::wstring_view argument{argv[index]};
@@ -133,6 +186,12 @@ int wmain(const int argc, wchar_t* const argv[]) {
                 options.duration_ms);
         } else if (argument.starts_with(endpoint_prefix)) {
             options.source_endpoint_id = argument.substr(endpoint_prefix.size());
+        } else if (argument.starts_with(pause_prefix)) {
+            invalid_argument = !parse_duration(
+                argument.substr(pause_prefix.size()),
+                pause_ms);
+        } else if (argument == L"--session") {
+            session_mode = true;
         } else {
             invalid_argument = true;
         }
@@ -142,5 +201,5 @@ int wmain(const int argc, wchar_t* const argv[]) {
         print_usage();
         return 64;
     }
-    return record(options);
+    return session_mode ? record_session(options, pause_ms) : record(options);
 }

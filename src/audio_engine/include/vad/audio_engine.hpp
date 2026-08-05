@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ struct RenderEndpoint final {
     std::wstring id;
     std::wstring name;
     bool is_default{false};
+    float peak_value{0.0F};
 };
 
 struct FormatSupport final {
@@ -74,6 +76,43 @@ struct RecordingReport final {
     AudioFormat file_format;
     LoopbackMetrics loopback;
     std::uint64_t data_bytes{0};
+    std::uint64_t paused_frames{0};
+};
+
+struct ContinuousRecordingOptions final {
+    // Empty endpoint ID selects the current default eConsole render endpoint.
+    std::wstring source_endpoint_id;
+    std::wstring output_path;
+};
+
+enum class RecordingSessionState : std::uint8_t {
+    idle,
+    starting,
+    recording,
+    paused,
+    stopping,
+    completed,
+    faulted,
+};
+
+class LoopbackRecordingSession final {
+public:
+    LoopbackRecordingSession();
+    ~LoopbackRecordingSession();
+
+    LoopbackRecordingSession(const LoopbackRecordingSession&) = delete;
+    LoopbackRecordingSession& operator=(const LoopbackRecordingSession&) = delete;
+
+    [[nodiscard]] HRESULT start(
+        const ContinuousRecordingOptions& options) noexcept;
+    [[nodiscard]] HRESULT pause() noexcept;
+    [[nodiscard]] HRESULT resume() noexcept;
+    [[nodiscard]] HRESULT stop(RecordingReport& report) noexcept;
+    [[nodiscard]] RecordingSessionState state() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 [[nodiscard]] HRESULT enumerate_active_render_endpoints(

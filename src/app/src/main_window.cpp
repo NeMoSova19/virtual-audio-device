@@ -2,7 +2,9 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <array>
+#include <utility>
 
 #include <QtCore/QMetaObject>
 #include <QtCore/QDateTime>
@@ -27,6 +29,7 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QSystemTrayIcon>
+#include <QtWidgets/QStyle>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
 
@@ -150,6 +153,8 @@ MainWindow::MainWindow(
 MainWindow::~MainWindow() {
     worker_pool_.clear();
     worker_pool_.waitForDone();
+    audio::RecordingReport ignored;
+    static_cast<void>(recording_session_.stop(ignored));
 }
 
 void MainWindow::closeEvent(QCloseEvent* const event) {
@@ -413,6 +418,42 @@ void MainWindow::build_interface() {
     });
     actions->addWidget(disable_button_);
     root->addLayout(actions);
+
+    auto* const recording_actions = new QHBoxLayout;
+    recording_actions->setSpacing(10);
+
+    recording_start_button_ = new QPushButton{QStringLiteral("Начать запись")};
+    recording_start_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+    recording_start_button_->setAccessibleName(QStringLiteral("Начать непрерывную loopback-запись"));
+    connect(recording_start_button_, &QPushButton::clicked, this, [this] {
+        start_continuous_recording();
+    });
+    recording_actions->addWidget(recording_start_button_, 1);
+
+    recording_pause_button_ = new QPushButton{QStringLiteral("Пауза")};
+    recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+    recording_pause_button_->setAccessibleName(QStringLiteral("Поставить запись на паузу"));
+    recording_pause_button_->setEnabled(false);
+    connect(recording_pause_button_, &QPushButton::clicked, this, [this] {
+        toggle_continuous_recording_pause();
+    });
+    recording_actions->addWidget(recording_pause_button_);
+
+    recording_stop_button_ = new QPushButton{QStringLiteral("Стоп")};
+    recording_stop_button_->setIcon(style()->standardIcon(QStyle::SP_MediaStop));
+    recording_stop_button_->setAccessibleName(QStringLiteral("Остановить и сохранить запись"));
+    recording_stop_button_->setEnabled(false);
+    connect(recording_stop_button_, &QPushButton::clicked, this, [this] {
+        stop_continuous_recording();
+    });
+    recording_actions->addWidget(recording_stop_button_);
+    root->addLayout(recording_actions);
+
+    recording_status_timer_ = new QTimer{this};
+    recording_status_timer_->setInterval(250);
+    connect(recording_status_timer_, &QTimer::timeout, this, [this] {
+        update_continuous_recording_status();
+    });
     root->addStretch(1);
 
     auto* const footer = new QLabel{
@@ -561,6 +602,7 @@ void MainWindow::apply_physical_endpoints(
     update_tray_appearance(
         QColor{has_endpoint ? QStringLiteral("#38cf82") : QStringLiteral("#6f819b")},
         status_title_->text());
+    update_recording_controls();
 }
 
 void MainWindow::start_physical_recording() {
@@ -568,30 +610,8 @@ void MainWindow::start_physical_recording() {
         return;
     }
 
-    QString base_directory = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
-    if (base_directory.isEmpty()) {
-        base_directory = QDir::homePath();
-    }
-    base_directory = QDir{base_directory}.filePath(QStringLiteral("Virtual Audio Device"));
-    if (!QDir{}.mkpath(base_directory)) {
-        show_error(QStringLiteral("Не удалось создать папку для записей: %1").arg(base_directory));
-        return;
-    }
-
-    const QString suggested_name = QStringLiteral("loopback-%1.wav").arg(
-        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
-    const QString suggested_path = QDir{base_directory}.filePath(suggested_name);
-    const QString output_path = QFileDialog::getSaveFileName(
-        this,
-        QStringLiteral("Сохранить несжатую loopback-запись"),
-        suggested_path,
-        QStringLiteral("Wave audio (*.wav)"));
+    const QString output_path = choose_recording_path(QStringLiteral("loopback-test"));
     if (output_path.isEmpty()) {
-        return;
-    }
-    if (QFileInfo::exists(output_path)) {
-        show_error(QStringLiteral(
-            "Безопасная запись не перезаписывает существующие файлы. Выберите новое имя."));
         return;
     }
 
@@ -601,7 +621,7 @@ void MainWindow::start_physical_recording() {
     options.duration_ms = gui_recording_duration_ms;
 
     set_physical_busy(true, QStringLiteral(
-        "Идёт запись 10 секунд… Не переключайте устройство воспроизведения."));
+        "Идёт тестовая запись 10 секунд… Не переключайте устройство воспроизведения."));
     worker_pool_.start([this, options = std::move(options), output_path] {
         audio::RecordingReport report;
         const HRESULT result = audio::record_loopback_to_wav(options, report);
@@ -612,6 +632,36 @@ void MainWindow::start_physical_recording() {
             },
             Qt::QueuedConnection);
     });
+}
+
+QString MainWindow::choose_recording_path(const QString& name_prefix) {
+    QString base_directory = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    if (base_directory.isEmpty()) {
+        base_directory = QDir::homePath();
+    }
+    base_directory = QDir{base_directory}.filePath(QStringLiteral("Virtual Audio Device"));
+    if (!QDir{}.mkpath(base_directory)) {
+        show_error(QStringLiteral("Не удалось создать папку для записей: %1").arg(base_directory));
+        return {};
+    }
+
+    const QString suggested_name = QStringLiteral("%1-%2.wav")
+        .arg(name_prefix, QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const QString suggested_path = QDir{base_directory}.filePath(suggested_name);
+    const QString output_path = QFileDialog::getSaveFileName(
+        this,
+        QStringLiteral("Сохранить несжатую loopback-запись"),
+        suggested_path,
+        QStringLiteral("Wave audio (*.wav)"));
+    if (output_path.isEmpty()) {
+        return {};
+    }
+    if (QFileInfo::exists(output_path)) {
+        show_error(QStringLiteral(
+            "Безопасная запись не перезаписывает существующие файлы. Выберите новое имя."));
+        return {};
+    }
+    return output_path;
 }
 
 void MainWindow::apply_physical_recording(
@@ -634,9 +684,13 @@ void MainWindow::apply_physical_recording(
     }
 
     clear_error();
+    const bool has_audio_data = report.data_bytes != 0 && report.loopback.frames != 0;
     status_dot_->setStyleSheet(QStringLiteral(
-        "background: #38cf82; border: 3px solid #38cf82; border-radius: 7px;"));
-    status_title_->setText(QStringLiteral("Несжатый WAV сохранён"));
+        "background: %1; border: 3px solid %1; border-radius: 7px;")
+        .arg(has_audio_data ? QStringLiteral("#38cf82") : QStringLiteral("#f0b64c")));
+    status_title_->setText(has_audio_data
+        ? QStringLiteral("Несжатый WAV сохранён")
+        : QStringLiteral("WAV сохранён, но источник молчал"));
     const QString sample_format = report.file_format.ieee_float
         ? QStringLiteral("Float32")
         : QStringLiteral("PCM %1-bit").arg(report.file_format.valid_bits_per_sample);
@@ -649,8 +703,219 @@ void MainWindow::apply_physical_recording(
         .arg(report.data_bytes)
         .arg(QDir::toNativeSeparators(output_path)));
     update_tray_appearance(
-        QColor{QStringLiteral("#38cf82")},
-        QStringLiteral("WAV сохранён"));
+        QColor{has_audio_data ? QStringLiteral("#38cf82") : QStringLiteral("#f0b64c")},
+        status_title_->text());
+}
+
+void MainWindow::start_continuous_recording() {
+    if (busy_ || endpoint_combo_->currentIndex() < 0) {
+        return;
+    }
+
+    const QString output_path = choose_recording_path(QStringLiteral("loopback"));
+    if (output_path.isEmpty()) {
+        return;
+    }
+
+    audio::ContinuousRecordingOptions options;
+    options.source_endpoint_id = endpoint_combo_->currentData().toString().toStdWString();
+    options.output_path = output_path.toStdWString();
+    set_physical_busy(true, QStringLiteral("Запускаем непрерывную loopback-запись…"));
+    worker_pool_.start([this, options = std::move(options), output_path] {
+        const HRESULT result = recording_session_.start(options);
+        QMetaObject::invokeMethod(
+            this,
+            [this, result, output_path] {
+                apply_continuous_recording_start(result, output_path);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::apply_continuous_recording_start(
+    const HRESULT result,
+    const QString& output_path) {
+    set_physical_busy(false);
+    if (FAILED(result)) {
+        status_dot_->setStyleSheet(QStringLiteral(
+            "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+        status_title_->setText(QStringLiteral("Не удалось начать запись"));
+        status_detail_->setText(QStringLiteral(
+            "Обновите список и проверьте, что выбранный аудиовыход активен."));
+        show_error(format_hresult(result));
+        update_recording_controls();
+        return;
+    }
+
+    clear_error();
+    continuous_output_path_ = output_path;
+    recording_paused_total_ms_ = 0;
+    recording_pause_started_ms_ = 0;
+    recording_elapsed_.start();
+    recording_status_timer_->start();
+    status_dot_->setStyleSheet(QStringLiteral(
+        "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+    status_title_->setText(QStringLiteral("Идёт запись"));
+    update_continuous_recording_status();
+    update_recording_controls();
+}
+
+void MainWindow::toggle_continuous_recording_pause() {
+    const auto state = recording_session_.state();
+    HRESULT result = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    if (state == audio::RecordingSessionState::recording) {
+        result = recording_session_.pause();
+        if (SUCCEEDED(result)) {
+            recording_pause_started_ms_ = recording_elapsed_.elapsed();
+            recording_pause_button_->setText(QStringLiteral("Продолжить"));
+            recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+            recording_pause_button_->setAccessibleName(QStringLiteral("Продолжить запись"));
+            status_title_->setText(QStringLiteral("Запись на паузе"));
+        }
+    } else if (state == audio::RecordingSessionState::paused) {
+        result = recording_session_.resume();
+        if (SUCCEEDED(result)) {
+            recording_paused_total_ms_ +=
+                recording_elapsed_.elapsed() - recording_pause_started_ms_;
+            recording_pause_started_ms_ = 0;
+            recording_pause_button_->setText(QStringLiteral("Пауза"));
+            recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+            recording_pause_button_->setAccessibleName(QStringLiteral("Поставить запись на паузу"));
+            status_title_->setText(QStringLiteral("Идёт запись"));
+        }
+    }
+
+    if (FAILED(result)) {
+        show_error(format_hresult(result));
+    } else {
+        clear_error();
+        update_continuous_recording_status();
+    }
+    update_recording_controls();
+}
+
+void MainWindow::stop_continuous_recording() {
+    const auto state = recording_session_.state();
+    const bool can_finish =
+        state == audio::RecordingSessionState::recording ||
+        state == audio::RecordingSessionState::paused ||
+        state == audio::RecordingSessionState::completed ||
+        state == audio::RecordingSessionState::faulted;
+    if (busy_ || !can_finish) {
+        return;
+    }
+
+    recording_status_timer_->stop();
+    const QString output_path = continuous_output_path_;
+    set_physical_busy(true, QStringLiteral("Останавливаем запись и завершаем WAV…"));
+    worker_pool_.start([this, output_path] {
+        audio::RecordingReport report;
+        const HRESULT result = recording_session_.stop(report);
+        QMetaObject::invokeMethod(
+            this,
+            [this, result, report, output_path] {
+                apply_continuous_recording_stop(result, report, output_path);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::apply_continuous_recording_stop(
+    const HRESULT result,
+    const audio::RecordingReport& report,
+    const QString& output_path) {
+    set_physical_busy(false);
+    recording_pause_button_->setText(QStringLiteral("Пауза"));
+    recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+    recording_pause_button_->setAccessibleName(QStringLiteral("Поставить запись на паузу"));
+
+    if (FAILED(result)) {
+        status_dot_->setStyleSheet(QStringLiteral(
+            "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+        status_title_->setText(QStringLiteral("Ошибка завершения записи"));
+        status_detail_->setText(QStringLiteral(
+            "WAV мог остаться незавершённым. Исходный файл не перезаписывался."));
+        show_error(format_hresult(result));
+        update_recording_controls();
+        return;
+    }
+
+    clear_error();
+    const std::uint64_t recorded_frames = report.file_format.block_align == 0
+        ? 0
+        : report.data_bytes / report.file_format.block_align;
+    const bool has_audio_data = report.data_bytes != 0 && recorded_frames != 0;
+    status_dot_->setStyleSheet(QStringLiteral(
+        "background: %1; border: 3px solid %1; border-radius: 7px;")
+        .arg(has_audio_data ? QStringLiteral("#38cf82") : QStringLiteral("#f0b64c")));
+    status_title_->setText(has_audio_data
+        ? QStringLiteral("Запись сохранена")
+        : QStringLiteral("Запись остановлена, но источник молчал"));
+    status_detail_->setText(QStringLiteral(
+        "%1 Гц, %2 канала; записано %3 кадров, отброшено на паузе %4 кадров, %5 байт.\n%6")
+        .arg(report.file_format.sample_rate)
+        .arg(report.file_format.channels)
+        .arg(recorded_frames)
+        .arg(report.paused_frames)
+        .arg(report.data_bytes)
+        .arg(QDir::toNativeSeparators(output_path)));
+    update_tray_appearance(
+        QColor{has_audio_data ? QStringLiteral("#38cf82") : QStringLiteral("#f0b64c")},
+        status_title_->text());
+    continuous_output_path_.clear();
+    update_recording_controls();
+}
+
+void MainWindow::update_continuous_recording_status() {
+    const auto state = recording_session_.state();
+    if (state == audio::RecordingSessionState::completed ||
+        state == audio::RecordingSessionState::faulted) {
+        recording_status_timer_->stop();
+        stop_continuous_recording();
+        return;
+    }
+    if (state != audio::RecordingSessionState::recording &&
+        state != audio::RecordingSessionState::paused) {
+        return;
+    }
+
+    qint64 paused_ms = recording_paused_total_ms_;
+    if (state == audio::RecordingSessionState::paused) {
+        paused_ms += recording_elapsed_.elapsed() - recording_pause_started_ms_;
+    }
+    const qint64 active_seconds =
+        std::max<qint64>(0, recording_elapsed_.elapsed() - paused_ms) / 1'000;
+    const QString elapsed = QStringLiteral("%1:%2:%3")
+        .arg(active_seconds / 3'600, 2, 10, QLatin1Char('0'))
+        .arg((active_seconds / 60) % 60, 2, 10, QLatin1Char('0'))
+        .arg(active_seconds % 60, 2, 10, QLatin1Char('0'));
+    status_detail_->setText(QStringLiteral("Записано %1. Файл: %2")
+        .arg(elapsed, QDir::toNativeSeparators(continuous_output_path_)));
+    update_tray_appearance(
+        QColor{state == audio::RecordingSessionState::paused
+            ? QStringLiteral("#f0b64c")
+            : QStringLiteral("#f05d72")},
+        state == audio::RecordingSessionState::paused
+            ? QStringLiteral("запись на паузе")
+            : QStringLiteral("идёт запись"));
+}
+
+void MainWindow::update_recording_controls() {
+    const auto state = recording_session_.state();
+    const bool recording = state == audio::RecordingSessionState::recording;
+    const bool paused = state == audio::RecordingSessionState::paused;
+    const bool active = recording || paused ||
+        state == audio::RecordingSessionState::starting ||
+        state == audio::RecordingSessionState::stopping;
+    const bool has_endpoint = endpoint_combo_->count() != 0;
+
+    endpoint_combo_->setEnabled(!busy_ && !active);
+    refresh_button_->setEnabled(!busy_ && !active);
+    enable_button_->setEnabled(!busy_ && !active && has_endpoint);
+    recording_start_button_->setEnabled(!busy_ && !active && has_endpoint);
+    recording_pause_button_->setEnabled(!busy_ && (recording || paused));
+    recording_stop_button_->setEnabled(!busy_ && (recording || paused));
+    sync_tray_actions();
 }
 
 void MainWindow::set_physical_busy(
@@ -658,15 +923,12 @@ void MainWindow::set_physical_busy(
     const QString& detail) {
     busy_ = busy;
     progress_->setVisible(busy);
-    refresh_button_->setEnabled(!busy);
-    endpoint_combo_->setEnabled(!busy);
-    enable_button_->setEnabled(!busy && endpoint_combo_->count() != 0);
     disable_button_->setEnabled(false);
     if (busy) {
         status_detail_->setText(detail);
         update_tray_appearance(QColor{QStringLiteral("#f0b64c")}, detail);
     }
-    sync_tray_actions();
+    update_recording_controls();
 }
 
 void MainWindow::show_from_tray() {
