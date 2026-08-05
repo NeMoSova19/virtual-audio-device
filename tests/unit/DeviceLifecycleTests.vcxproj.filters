@@ -9,5 +9,7 @@
     <ClCompile Include="device_lifecycle_tests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ipc_tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\..\src\service\src\named_pipe_server.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>
 </Project>

@@ -4,6 +4,10 @@
 
 namespace vad::service {
 
+ServiceHost::ServiceHost() noexcept
+    : command_handler_(software_device_),
+      pipe_server_(product::control_pipe_name.data()) {}
+
 int ServiceHost::dispatch() noexcept {
     SERVICE_TABLE_ENTRYW service_table[] = {
         {
@@ -69,20 +73,22 @@ void ServiceHost::run() noexcept {
         return;
     }
 
-    const HRESULT start_result = software_device_.start();
-    if (FAILED(start_result)) {
-        static_cast<void>(software_device_.stop());
+    command_handler_.set_cancellation_event(stop_event_);
+    const HRESULT pipe_result = pipe_server_.start(command_handler_);
+    if (FAILED(pipe_result)) {
+        command_handler_.set_cancellation_event(nullptr);
         CloseHandle(stop_event_);
         stop_event_ = nullptr;
         static_cast<void>(report_status(
             SERVICE_STOPPED,
-            win32_error_from_hresult(start_result),
+            win32_error_from_hresult(pipe_result),
             0));
         return;
     }
 
     if (!report_status(SERVICE_RUNNING, NO_ERROR, 0)) {
-        static_cast<void>(software_device_.stop());
+        pipe_server_.stop();
+        command_handler_.set_cancellation_event(nullptr);
         CloseHandle(stop_event_);
         stop_event_ = nullptr;
         return;
@@ -99,7 +105,9 @@ void ServiceHost::run() noexcept {
     }
     static_cast<void>(report_status(SERVICE_STOP_PENDING, NO_ERROR, 10'000));
 
+    pipe_server_.stop();
     static_cast<void>(software_device_.stop());
+    command_handler_.set_cancellation_event(nullptr);
     CloseHandle(stop_event_);
     stop_event_ = nullptr;
 

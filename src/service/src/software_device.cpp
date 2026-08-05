@@ -16,7 +16,9 @@ SoftwareDevice::~SoftwareDevice() {
     }
 }
 
-HRESULT SoftwareDevice::start(const DWORD timeout_ms) noexcept {
+HRESULT SoftwareDevice::start(
+    const DWORD timeout_ms,
+    const HANDLE cancellation_event) noexcept {
     {
         const std::scoped_lock lock{mutex_};
 
@@ -77,15 +79,40 @@ HRESULT SoftwareDevice::start(const DWORD timeout_ms) noexcept {
         }
     }
 
-    const DWORD wait_result = WaitForSingleObject(creation_event_, timeout_ms);
+    const HANDLE wait_handles[] = {creation_event_, cancellation_event};
+    const DWORD wait_count = cancellation_event == nullptr ? 1 : 2;
+    const DWORD wait_result = WaitForMultipleObjects(
+        wait_count,
+        wait_handles,
+        FALSE,
+        timeout_ms);
     if (wait_result == WAIT_OBJECT_0) {
-        const std::scoped_lock lock{mutex_};
-        return create_result_;
+        HRESULT completed_result = E_FAIL;
+        HSWDEVICE failed_device = nullptr;
+        {
+            const std::scoped_lock lock{mutex_};
+            completed_result = create_result_;
+            if (FAILED(completed_result)) {
+                failed_device = device_;
+                device_ = nullptr;
+                device_instance_id_.clear();
+            }
+        }
+
+        if (failed_device != nullptr) {
+            SwDeviceClose(failed_device);
+        }
+        return completed_result;
     }
 
-    const HRESULT wait_error = wait_result == WAIT_TIMEOUT
-        ? HRESULT_FROM_WIN32(ERROR_TIMEOUT)
-        : HRESULT_FROM_WIN32(GetLastError());
+    HRESULT wait_error = E_FAIL;
+    if (wait_result == WAIT_OBJECT_0 + 1) {
+        wait_error = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    } else if (wait_result == WAIT_TIMEOUT) {
+        wait_error = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    } else {
+        wait_error = HRESULT_FROM_WIN32(GetLastError());
+    }
 
     static_cast<void>(stop());
     return wait_error;

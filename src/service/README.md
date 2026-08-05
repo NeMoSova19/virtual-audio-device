@@ -6,9 +6,12 @@ Windows-служба управляет software device и другими при
 
 - подключается к Service Control Manager через `StartServiceCtrlDispatcherW`;
 - корректно публикует состояния start/running/stop в SCM;
-- при запуске вызывает асинхронный `SwDeviceCreate` для `Virtual Headphones`;
+- при запуске остаётся в состоянии `off` и поднимает локальный message-mode named pipe;
+- принимает версионированные команды `status`, `enable` и `disable`;
+- по `enable` вызывает асинхронный `SwDeviceCreate` для `Virtual Headphones`;
 - проверяет результат в callback и сохраняет фактический device instance ID;
-- при остановке закрывает `HSWDEVICE`, инициируя PnP-удаление endpoint;
+- по `disable` или при остановке закрывает `HSWDEVICE`, инициируя PnP-удаление endpoint;
+- отклоняет remote clients и проверяет DACL, impersonation token и активную консольную сессию;
 - использует тестируемую state machine из `VirtualAudioShared`.
 
-Служба пока не регистрируется и не запускается скриптами проекта. IPC и installer service ACL будут добавлены следующим этапом.
+Служба пока не регистрируется и не запускается скриптами проекта. Следующий системный этап — ручная регистрация службы и настройка service ACL; до него IPC проверяется локальным непривилегированным test harness без создания PnP-устройства.

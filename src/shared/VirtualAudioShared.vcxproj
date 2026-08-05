@@ -43,9 +43,13 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\device_lifecycle.cpp" />
+    <ClCompile Include="src\ipc_client.cpp" />
+    <ClCompile Include="src\ipc_protocol.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\vad\device_lifecycle.hpp" />
+    <ClInclude Include="include\vad\ipc_client.hpp" />
+    <ClInclude Include="include\vad\ipc_protocol.hpp" />
     <ClInclude Include="include\vad\product.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

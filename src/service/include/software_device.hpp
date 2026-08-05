@@ -18,7 +18,9 @@ public:
     SoftwareDevice(const SoftwareDevice&) = delete;
     SoftwareDevice& operator=(const SoftwareDevice&) = delete;
 
-    [[nodiscard]] HRESULT start(DWORD timeout_ms = 15'000) noexcept;
+    [[nodiscard]] HRESULT start(
+        DWORD timeout_ms = 15'000,
+        HANDLE cancellation_event = nullptr) noexcept;
     [[nodiscard]] HRESULT stop() noexcept;
     [[nodiscard]] DeviceState state() const noexcept;
     [[nodiscard]] std::wstring device_instance_id() const;

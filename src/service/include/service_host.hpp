@@ -4,6 +4,8 @@
 
 #include <mutex>
 
+#include "device_command_handler.hpp"
+#include "named_pipe_server.hpp"
 #include "software_device.hpp"
 
 namespace vad::service {
@@ -13,6 +15,8 @@ public:
     [[nodiscard]] static int dispatch() noexcept;
 
 private:
+    ServiceHost() noexcept;
+
     static ServiceHost& instance() noexcept;
     static void WINAPI service_main(DWORD argument_count, PWSTR* arguments) noexcept;
     static DWORD WINAPI control_handler(
@@ -32,6 +36,8 @@ private:
     DWORD checkpoint_{1};
     HANDLE stop_event_{nullptr};
     SoftwareDevice software_device_;
+    DeviceCommandHandler command_handler_;
+    NamedPipeServer pipe_server_;
 };
 
 }  // namespace vad::service

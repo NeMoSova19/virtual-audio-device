@@ -140,18 +140,21 @@ void invalid_transition_is_rejected() {
 
 }  // namespace
 
+int run_ipc_tests();
+
 int wmain() {
     happy_path();
     failure_and_retry_path();
     stop_during_creation_path();
     stop_after_failure_path();
     invalid_transition_is_rejected();
+    failures += run_ipc_tests();
 
     if (failures != 0) {
         std::wcerr << failures << L" lifecycle test(s) failed.\n";
         return 1;
     }
 
-    std::wcout << L"All device lifecycle tests passed.\n";
+    std::wcout << L"All lifecycle and IPC tests passed.\n";
     return 0;
 }

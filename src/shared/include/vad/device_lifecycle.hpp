@@ -1,10 +1,11 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
 namespace vad {
 
-enum class DeviceState {
+enum class DeviceState : std::uint32_t {
     off,
     creating,
     active,

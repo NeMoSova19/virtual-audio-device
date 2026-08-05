@@ -12,11 +12,15 @@
     <ClCompile Include="src\device_lifecycle.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\ipc_client.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\ipc_protocol.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\vad\device_lifecycle.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="include\vad\ipc_client.hpp"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="include\vad\ipc_protocol.hpp"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="include\vad\product.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -37,15 +37,18 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\..\src\shared\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\src\shared\include;$(ProjectDir)..\..\src\service\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWarningAsError>true</TreatWarningAsError>
     </ClCompile>
     <Link>
+      <AdditionalDependencies>Advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Console</SubSystem>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="device_lifecycle_tests.cpp" />
+    <ClCompile Include="ipc_tests.cpp" />
+    <ClCompile Include="..\..\src\service\src\named_pipe_server.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\shared\VirtualAudioShared.vcxproj">

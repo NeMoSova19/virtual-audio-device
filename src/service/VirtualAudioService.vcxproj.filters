@@ -9,11 +9,15 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\device_command_handler.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\main.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\named_pipe_server.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\service_host.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\software_device.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="include\device_command_handler.hpp"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="include\named_pipe_server.hpp"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="include\service_host.hpp"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="include\software_device.hpp"><Filter>Header Files</Filter></ClInclude>
   </ItemGroup>
