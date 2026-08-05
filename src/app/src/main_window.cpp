@@ -7,11 +7,19 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
+#include <QtGui/QAction>
+#include <QtGui/QCloseEvent>
+#include <QtGui/QIcon>
+#include <QtGui/QPainter>
+#include <QtGui/QPixmap>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QProgressBar>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QMenu>
+#include <QtWidgets/QSystemTrayIcon>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
 
@@ -68,15 +76,41 @@ QString command_progress_text(const ipc::Command command) {
     return QStringLiteral("Выполняем операцию…");
 }
 
+QIcon make_tray_icon(const QColor& color) {
+    QPixmap pixmap{64, 64};
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter{&pixmap};
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawEllipse(QRectF{3, 3, 58, 58});
+
+    QPen headset_pen{Qt::white, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin};
+    painter.setPen(headset_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawArc(QRectF{16, 14, 32, 34}, 0, 180 * 16);
+    painter.drawLine(QPointF{16, 31}, QPointF{16, 46});
+    painter.drawLine(QPointF{48, 31}, QPointF{48, 46});
+    painter.drawLine(QPointF{16, 46}, QPointF{22, 46});
+    painter.drawLine(QPointF{42, 46}, QPointF{48, 46});
+
+    return QIcon{pixmap};
+}
+
 }  // namespace
 
-MainWindow::MainWindow(const bool auto_refresh, QWidget* const parent)
+MainWindow::MainWindow(
+    const bool auto_refresh,
+    const bool enable_system_tray,
+    QWidget* const parent)
     : QWidget{parent} {
     worker_pool_.setMaxThreadCount(1);
     worker_pool_.setExpiryTimeout(10'000);
 
     setObjectName(QStringLiteral("rootWindow"));
     build_interface();
+    setup_system_tray(enable_system_tray);
     apply_device_state(DeviceState::off);
     setWindowTitle(QStringLiteral("Virtual Audio Device"));
     setMinimumSize(620, 520);
@@ -92,6 +126,31 @@ MainWindow::MainWindow(const bool auto_refresh, QWidget* const parent)
 MainWindow::~MainWindow() {
     worker_pool_.clear();
     worker_pool_.waitForDone();
+}
+
+void MainWindow::closeEvent(QCloseEvent* const event) {
+    const bool tray_is_reachable =
+        tray_icon_ != nullptr &&
+        tray_icon_->isVisible() &&
+        QSystemTrayIcon::isSystemTrayAvailable();
+    if (!quit_requested_ && tray_is_reachable) {
+        hide();
+        event->ignore();
+
+        if (!tray_notification_shown_) {
+            if (QSystemTrayIcon::supportsMessages()) {
+                tray_icon_->showMessage(
+                    QStringLiteral("Virtual Audio Device"),
+                    QStringLiteral("Приложение продолжает работу в области уведомлений."),
+                    QSystemTrayIcon::Information,
+                    3'000);
+            }
+            tray_notification_shown_ = true;
+        }
+        return;
+    }
+
+    QWidget::closeEvent(event);
 }
 
 void MainWindow::build_interface() {
@@ -315,6 +374,105 @@ void MainWindow::build_interface() {
     root->addWidget(footer);
 }
 
+void MainWindow::setup_system_tray(const bool enabled) {
+    if (!enabled) {
+        return;
+    }
+
+    tray_icon_ = new QSystemTrayIcon{this};
+    auto* const tray_menu = new QMenu{this};
+
+    tray_status_action_ = tray_menu->addAction(QStringLiteral("Состояние: проверяется"));
+    tray_status_action_->setEnabled(false);
+    tray_menu->addSeparator();
+
+    QAction* const show_action = tray_menu->addAction(QStringLiteral("Показать окно"));
+    tray_menu->setDefaultAction(show_action);
+    connect(show_action, &QAction::triggered, this, [this] {
+        show_from_tray();
+    });
+
+    tray_refresh_action_ = tray_menu->addAction(QStringLiteral("Обновить состояние"));
+    connect(tray_refresh_action_, &QAction::triggered, this, [this] {
+        dispatch(ipc::Command::status);
+    });
+
+    tray_menu->addSeparator();
+    tray_enable_action_ = tray_menu->addAction(QStringLiteral("Включить устройство"));
+    connect(tray_enable_action_, &QAction::triggered, this, [this] {
+        dispatch(ipc::Command::enable);
+    });
+
+    tray_disable_action_ = tray_menu->addAction(QStringLiteral("Выключить устройство"));
+    connect(tray_disable_action_, &QAction::triggered, this, [this] {
+        dispatch(ipc::Command::disable);
+    });
+
+    tray_menu->addSeparator();
+    QAction* const exit_action = tray_menu->addAction(QStringLiteral("Выход"));
+    connect(exit_action, &QAction::triggered, this, [this] {
+        request_exit();
+    });
+
+    connect(
+        tray_icon_,
+        &QSystemTrayIcon::activated,
+        this,
+        [this](const QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Trigger ||
+                reason == QSystemTrayIcon::DoubleClick) {
+                show_from_tray();
+            }
+        });
+
+    tray_icon_->setContextMenu(tray_menu);
+    tray_icon_->setIcon(make_tray_icon(QColor{QStringLiteral("#6f819b")}));
+    tray_icon_->setToolTip(QStringLiteral("Virtual Audio Device — проверка состояния"));
+    tray_icon_->show();
+    sync_tray_actions();
+}
+
+void MainWindow::show_from_tray() {
+    if (isMinimized()) {
+        showNormal();
+    } else {
+        show();
+    }
+    raise();
+    activateWindow();
+}
+
+void MainWindow::request_exit() {
+    quit_requested_ = true;
+    if (tray_icon_ != nullptr) {
+        tray_icon_->hide();
+    }
+    QApplication::quit();
+}
+
+void MainWindow::sync_tray_actions() {
+    if (tray_icon_ == nullptr) {
+        return;
+    }
+
+    tray_refresh_action_->setEnabled(!busy_);
+    tray_enable_action_->setEnabled(!busy_ && enable_button_->isEnabled());
+    tray_disable_action_->setEnabled(!busy_ && disable_button_->isEnabled());
+}
+
+void MainWindow::update_tray_appearance(
+    const QColor& color,
+    const QString& summary) {
+    if (tray_icon_ == nullptr) {
+        return;
+    }
+
+    tray_icon_->setIcon(make_tray_icon(color));
+    tray_icon_->setToolTip(QStringLiteral("Virtual Audio Device — %1").arg(summary));
+    tray_status_action_->setText(QStringLiteral("Состояние: %1").arg(summary));
+    sync_tray_actions();
+}
+
 void MainWindow::dispatch(const ipc::Command command) {
     if (busy_) {
         return;
@@ -414,6 +572,7 @@ void MainWindow::apply_device_state(const DeviceState state) {
 
     status_dot_->setStyleSheet(QStringLiteral(
         "background: %1; border: 3px solid %1; border-radius: 7px;").arg(dot_color));
+    update_tray_appearance(QColor{dot_color}, status_title_->text());
 }
 
 void MainWindow::show_transport_error(const HRESULT result) {
@@ -426,6 +585,9 @@ void MainWindow::show_transport_error(const HRESULT result) {
         : QStringLiteral("Не удалось связаться с локальной службой управления."));
     enable_button_->setEnabled(false);
     disable_button_->setEnabled(false);
+    update_tray_appearance(
+        QColor{QStringLiteral("#f05d72")},
+        QStringLiteral("Служба недоступна"));
     show_error(format_hresult(result));
 }
 
@@ -470,6 +632,7 @@ void MainWindow::show_protocol_error(const ipc::Response& response) {
         message += QStringLiteral("\n") + format_hresult(native_error);
     }
     show_error(message);
+    sync_tray_actions();
 }
 
 void MainWindow::show_error(const QString& message) {
@@ -491,7 +654,11 @@ void MainWindow::set_busy(const bool busy, const ipc::Command command) {
         enable_button_->setEnabled(false);
         disable_button_->setEnabled(false);
         status_detail_->setText(command_progress_text(command));
+        update_tray_appearance(
+            QColor{QStringLiteral("#f0b64c")},
+            command_progress_text(command));
     }
+    sync_tray_actions();
 }
 
 void MainWindow::schedule_refresh() {

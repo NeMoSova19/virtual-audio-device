@@ -4,24 +4,39 @@
 
 #include <QtCore/QString>
 #include <QtCore/QThreadPool>
+#include <QtGui/QColor>
 #include <QtWidgets/QWidget>
 
 #include <vad/ipc_client.hpp>
 
+class QAction;
+class QCloseEvent;
 class QLabel;
 class QPushButton;
 class QProgressBar;
+class QSystemTrayIcon;
 class QToolButton;
 
 namespace vad::app {
 
 class MainWindow final : public QWidget {
 public:
-    explicit MainWindow(bool auto_refresh, QWidget* parent = nullptr);
+    explicit MainWindow(
+        bool auto_refresh,
+        bool enable_system_tray,
+        QWidget* parent = nullptr);
     ~MainWindow() override;
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     void build_interface();
+    void setup_system_tray(bool enabled);
+    void show_from_tray();
+    void request_exit();
+    void sync_tray_actions();
+    void update_tray_appearance(const QColor& color, const QString& summary);
     void dispatch(ipc::Command command);
     void apply_result(ipc::Command command, const ipc::ClientResult& result);
     void apply_device_state(DeviceState state);
@@ -44,6 +59,13 @@ private:
     QPushButton* disable_button_{nullptr};
     QToolButton* refresh_button_{nullptr};
     QProgressBar* progress_{nullptr};
+    QSystemTrayIcon* tray_icon_{nullptr};
+    QAction* tray_status_action_{nullptr};
+    QAction* tray_enable_action_{nullptr};
+    QAction* tray_disable_action_{nullptr};
+    QAction* tray_refresh_action_{nullptr};
+    bool tray_notification_shown_{false};
+    bool quit_requested_{false};
 };
 
 }  // namespace vad::app
