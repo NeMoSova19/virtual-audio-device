@@ -182,12 +182,51 @@ int wmain() {
     const float loud_peak = *std::max_element(
         loud_spectrum.levels().begin(),
         loud_spectrum.levels().end());
+    if (!(quiet_peak > 0.5F && loud_peak > 0.5F &&
+          std::abs(quiet_peak - loud_peak) < 0.2F)) {
+        std::wcerr << L"Adaptive FFT peaks: quiet=" << quiet_peak
+                   << L", loud=" << loud_peak << L'\n';
+    }
     expect(
         quiet_peak > 0.5F && loud_peak > 0.5F,
         L"adaptive display keeps quiet and loud tones visible");
     expect(
         std::abs(quiet_peak - loud_peak) < 0.2F,
         L"adaptive display normalizes visual height without changing audio");
+
+    vad::audio::detail::SpectrumFft detailed_spectrum;
+    expect(
+        vad::audio::detail::SpectrumFft::frame_size >= 32'768 &&
+            SUCCEEDED(detailed_spectrum.initialize(
+                96'000,
+                vad::audio::default_spectrum_band_count)),
+        L"FFT provides fine low-frequency resolution at 96 kHz");
+    std::uint32_t random_state = 0x5A17'B4C3U;
+    for (std::uint32_t index = 0;
+         index < vad::audio::detail::SpectrumFft::frame_size;
+         ++index) {
+        random_state = random_state * 1'664'525U + 1'013'904'223U;
+        const float sample =
+            (static_cast<float>(random_state >> 8) / 8'388'607.5F - 1.0F) *
+            0.2F;
+        static_cast<void>(detailed_spectrum.push(sample));
+    }
+    const auto detailed_levels = detailed_spectrum.levels();
+    std::uint32_t equal_run = 1;
+    std::uint32_t longest_equal_run = 1;
+    const auto inspected_bands = std::min<std::size_t>(24, detailed_levels.size());
+    for (std::size_t band = 1; band < inspected_bands; ++band) {
+        if (std::abs(detailed_levels[band] - detailed_levels[band - 1]) <
+            0.000'01F) {
+            ++equal_run;
+            longest_equal_run = std::max(longest_equal_run, equal_run);
+        } else {
+            equal_run = 1;
+        }
+    }
+    expect(
+        longest_equal_run <= 2,
+        L"low-frequency bands do not collapse into repeated four-to-six bar groups");
 
     vad::audio::LoopbackMetrics metrics;
     expect(!vad::audio::loopback_is_stable(metrics), L"empty metrics are not stable");

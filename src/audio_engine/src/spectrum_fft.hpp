@@ -11,8 +11,8 @@ namespace vad::audio::detail {
 
 class SpectrumFft final {
 public:
-    static constexpr std::uint32_t frame_size = 2'048;
-    static constexpr std::uint32_t hop_size = frame_size / 2;
+    static constexpr std::uint32_t frame_size = 32'768;
+    static constexpr std::uint32_t hop_size = 4'096;
 
     [[nodiscard]] HRESULT initialize(
         std::uint32_t sample_rate,

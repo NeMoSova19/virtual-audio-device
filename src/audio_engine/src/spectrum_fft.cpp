@@ -13,7 +13,7 @@ constexpr float maximum_frequency = 20'000.0F;
 constexpr float minimum_decibels = -80.0F;
 constexpr float analyzer_noise_floor_db = -78.0F;
 constexpr float analyzer_dynamic_range_db = 54.0F;
-constexpr float analyzer_minimum_reference_db = -60.0F;
+constexpr float analyzer_minimum_reference_db = -66.0F;
 constexpr float analyzer_maximum_reference_db = -1.0F;
 constexpr float analyzer_headroom_db = 3.0F;
 
@@ -68,11 +68,12 @@ bool SpectrumFft::push(const float mono_sample) noexcept {
     }
 
     process_frame();
+    constexpr std::uint32_t retained_sample_count = frame_size - hop_size;
     std::memmove(
         samples_.data(),
         samples_.data() + hop_size,
-        static_cast<std::size_t>(hop_size) * sizeof(float));
-    sample_count_ = hop_size;
+        static_cast<std::size_t>(retained_sample_count) * sizeof(float));
+    sample_count_ = retained_sample_count;
     return true;
 }
 
@@ -134,6 +135,10 @@ void SpectrumFft::process_frame() noexcept {
 
     const float nyquist = static_cast<float>(sample_rate_) * 0.5F;
     const float upper = std::min(maximum_frequency, nyquist);
+    const float bin_width = static_cast<float>(sample_rate_) /
+        static_cast<float>(frame_size);
+    constexpr float magnitude_scale = 2.0F /
+        static_cast<float>(frame_size);
     float frame_peak_db = minimum_decibels;
     for (std::uint32_t band = 0; band < band_count_; ++band) {
         const float lower_position = static_cast<float>(band) /
@@ -147,21 +152,36 @@ void SpectrumFft::process_frame() noexcept {
         const std::uint32_t first_bin = std::max<std::uint32_t>(
             1,
             static_cast<std::uint32_t>(std::floor(
-                lower_frequency * frame_size / sample_rate_)));
+                lower_frequency / bin_width - 0.5F)));
         const std::uint32_t last_bin = std::min<std::uint32_t>(
             frame_size / 2,
-            std::max<std::uint32_t>(
-                first_bin + 1,
-                static_cast<std::uint32_t>(std::ceil(
-                    upper_frequency * frame_size / sample_rate_))));
+            static_cast<std::uint32_t>(std::ceil(
+                upper_frequency / bin_width + 0.5F)));
 
-        float peak = 0.0F;
-        for (std::uint32_t bin = first_bin; bin < last_bin; ++bin) {
-            peak = std::max(peak, std::abs(fft_[bin]) * (2.0F / frame_size));
+        float weighted_peak = 0.0F;
+        for (std::uint32_t bin = first_bin; bin <= last_bin; ++bin) {
+            const float center_frequency = static_cast<float>(bin) * bin_width;
+            const float bin_lower_frequency = center_frequency - bin_width * 0.5F;
+            const float bin_upper_frequency = center_frequency + bin_width * 0.5F;
+            const float overlap = std::max(
+                0.0F,
+                std::min(upper_frequency, bin_upper_frequency) -
+                    std::max(lower_frequency, bin_lower_frequency));
+            if (overlap <= 0.0F) {
+                continue;
+            }
+            const float magnitude = std::abs(fft_[bin]) * magnitude_scale;
+            const float overlap_ratio = std::clamp(
+                overlap / bin_width,
+                0.0F,
+                1.0F);
+            weighted_peak = std::max(
+                weighted_peak,
+                magnitude * std::sqrt(overlap_ratio));
         }
         const float decibels = std::max(
             minimum_decibels,
-            20.0F * std::log10(std::max(peak, 0.000'000'1F)));
+            20.0F * std::log10(std::max(weighted_peak, 0.000'000'1F)));
         band_decibels_[band] = decibels;
         frame_peak_db = std::max(frame_peak_db, decibels);
     }

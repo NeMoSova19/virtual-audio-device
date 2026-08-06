@@ -1,3 +1,5 @@
+#include <Windows.h>
+
 #include <QtCore/QTimer>
 #include <QtGui/QPixmap>
 #include <QtWidgets/QApplication>
@@ -5,7 +7,32 @@
 
 #include "main_window.hpp"
 
+namespace {
+
+constexpr wchar_t instance_mutex_name[] =
+    L"Local\\VirtualAudioDevice.Gui.Singleton.v1";
+constexpr wchar_t window_title[] = L"Virtual Audio Device";
+
+void activate_existing_window() noexcept {
+    if (const HWND window = FindWindowW(nullptr, window_title); window != nullptr) {
+        static_cast<void>(ShowWindow(window, SW_RESTORE));
+        static_cast<void>(SetForegroundWindow(window));
+    }
+}
+
+}  // namespace
+
 int main(int argc, char* argv[]) {
+    const HANDLE instance_mutex = CreateMutexW(nullptr, TRUE, instance_mutex_name);
+    if (instance_mutex == nullptr) {
+        return 1;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        activate_existing_window();
+        static_cast<void>(CloseHandle(instance_mutex));
+        return 0;
+    }
+
     QApplication application{argc, argv};
     application.setApplicationName(QStringLiteral("Virtual Audio Device"));
     application.setApplicationDisplayName(QStringLiteral("Virtual Audio Device"));
@@ -56,5 +83,8 @@ int main(int argc, char* argv[]) {
         });
     }
 
-    return application.exec();
+    const int exit_code = application.exec();
+    static_cast<void>(ReleaseMutex(instance_mutex));
+    static_cast<void>(CloseHandle(instance_mutex));
+    return exit_code;
 }
