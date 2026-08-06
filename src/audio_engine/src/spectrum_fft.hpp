@@ -34,7 +34,10 @@ private:
     std::vector<float> samples_;
     std::vector<float> window_;
     std::vector<std::complex<float>> fft_;
+    std::vector<float> band_decibels_;
     std::vector<float> levels_;
+    float adaptive_reference_db_{-18.0F};
+    bool adaptive_reference_initialized_{false};
 };
 
 }  // namespace vad::audio::detail

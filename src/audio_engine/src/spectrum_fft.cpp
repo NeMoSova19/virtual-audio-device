@@ -11,6 +11,11 @@ namespace {
 constexpr float minimum_frequency = 35.0F;
 constexpr float maximum_frequency = 20'000.0F;
 constexpr float minimum_decibels = -80.0F;
+constexpr float analyzer_noise_floor_db = -78.0F;
+constexpr float analyzer_dynamic_range_db = 54.0F;
+constexpr float analyzer_minimum_reference_db = -60.0F;
+constexpr float analyzer_maximum_reference_db = -1.0F;
+constexpr float analyzer_headroom_db = 3.0F;
 
 float clamp_sample(const float value) noexcept {
     return std::clamp(value, -1.0F, 1.0F);
@@ -29,11 +34,13 @@ HRESULT SpectrumFft::initialize(
         samples_.assign(frame_size, 0.0F);
         window_.resize(frame_size);
         fft_.assign(frame_size, {});
+        band_decibels_.assign(band_count, minimum_decibels);
         levels_.assign(band_count, 0.0F);
     } catch (...) {
         samples_.clear();
         window_.clear();
         fft_.clear();
+        band_decibels_.clear();
         levels_.clear();
         return E_OUTOFMEMORY;
     }
@@ -46,6 +53,8 @@ HRESULT SpectrumFft::initialize(
     sample_rate_ = sample_rate;
     band_count_ = band_count;
     sample_count_ = 0;
+    adaptive_reference_db_ = -18.0F;
+    adaptive_reference_initialized_ = false;
     return S_OK;
 }
 
@@ -125,6 +134,7 @@ void SpectrumFft::process_frame() noexcept {
 
     const float nyquist = static_cast<float>(sample_rate_) * 0.5F;
     const float upper = std::min(maximum_frequency, nyquist);
+    float frame_peak_db = minimum_decibels;
     for (std::uint32_t band = 0; band < band_count_; ++band) {
         const float lower_position = static_cast<float>(band) /
             static_cast<float>(band_count_);
@@ -149,9 +159,40 @@ void SpectrumFft::process_frame() noexcept {
         for (std::uint32_t bin = first_bin; bin < last_bin; ++bin) {
             peak = std::max(peak, std::abs(fft_[bin]) * (2.0F / frame_size));
         }
-        const float decibels = 20.0F * std::log10(std::max(peak, 0.000'000'1F));
+        const float decibels = std::max(
+            minimum_decibels,
+            20.0F * std::log10(std::max(peak, 0.000'000'1F)));
+        band_decibels_[band] = decibels;
+        frame_peak_db = std::max(frame_peak_db, decibels);
+    }
+
+    if (frame_peak_db > analyzer_noise_floor_db) {
+        const float target_reference = std::clamp(
+            frame_peak_db + analyzer_headroom_db,
+            analyzer_minimum_reference_db,
+            analyzer_maximum_reference_db);
+        if (!adaptive_reference_initialized_) {
+            adaptive_reference_db_ = target_reference;
+            adaptive_reference_initialized_ = true;
+        } else {
+            const float response = target_reference > adaptive_reference_db_
+                ? 0.45F
+                : 0.035F;
+            adaptive_reference_db_ +=
+                (target_reference - adaptive_reference_db_) * response;
+        }
+    }
+
+    const float visual_floor_db = std::max(
+        analyzer_noise_floor_db,
+        adaptive_reference_db_ - analyzer_dynamic_range_db);
+    const float visual_range_db = std::max(
+        1.0F,
+        adaptive_reference_db_ - visual_floor_db);
+    for (std::uint32_t band = 0; band < band_count_; ++band) {
+        const float decibels = band_decibels_[band];
         const float normalized = std::clamp(
-            (decibels - minimum_decibels) / -minimum_decibels,
+            (decibels - visual_floor_db) / visual_range_db,
             0.0F,
             1.0F);
         const float smoothing = normalized > levels_[band] ? 0.68F : 0.18F;

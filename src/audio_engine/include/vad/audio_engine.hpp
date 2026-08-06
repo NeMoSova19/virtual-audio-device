@@ -11,7 +11,7 @@ namespace vad::audio {
 
 inline constexpr std::uint32_t minimum_probe_duration_ms = 1;
 inline constexpr std::uint32_t maximum_probe_duration_ms = 60'000;
-inline constexpr std::uint32_t default_spectrum_band_count = 48;
+inline constexpr std::uint32_t default_spectrum_band_count = 96;
 
 struct AudioFormat final {
     std::uint16_t channels{0};

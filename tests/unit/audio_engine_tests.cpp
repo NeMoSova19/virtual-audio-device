@@ -126,11 +126,17 @@ int wmain() {
 
     vad::audio::detail::SpectrumFft spectrum;
     expect(
-        spectrum.initialize(0, 48) == E_INVALIDARG,
+        spectrum.initialize(0, vad::audio::default_spectrum_band_count) ==
+            E_INVALIDARG,
         L"FFT rejects an invalid sample rate");
     expect(
-        SUCCEEDED(spectrum.initialize(48'000, 48)),
-        L"FFT initializes for a 48 kHz stream");
+        SUCCEEDED(spectrum.initialize(
+            48'000,
+            vad::audio::default_spectrum_band_count)),
+        L"FFT initializes with the production band count for a 48 kHz stream");
+    expect(
+        vad::audio::default_spectrum_band_count == 96,
+        L"the production analyzer exposes 96 logarithmic bands");
     bool spectrum_ready = false;
     constexpr float test_frequency = 1'000.0F;
     for (std::uint32_t index = 0;
@@ -150,6 +156,38 @@ int wmain() {
     expect(
         std::abs(dominant_frequency - test_frequency) < 250.0F,
         L"FFT identifies a 1 kHz test tone in the expected logarithmic band");
+
+    vad::audio::detail::SpectrumFft quiet_spectrum;
+    vad::audio::detail::SpectrumFft loud_spectrum;
+    expect(
+        SUCCEEDED(quiet_spectrum.initialize(
+            48'000,
+            vad::audio::default_spectrum_band_count)) &&
+            SUCCEEDED(loud_spectrum.initialize(
+                48'000,
+                vad::audio::default_spectrum_band_count)),
+        L"adaptive FFT test analyzers initialize");
+    for (std::uint32_t index = 0;
+         index < vad::audio::detail::SpectrumFft::frame_size;
+         ++index) {
+        const float phase =
+            2.0F * std::numbers::pi_v<float> * test_frequency *
+            static_cast<float>(index) / 48'000.0F;
+        static_cast<void>(quiet_spectrum.push(0.002F * std::sin(phase)));
+        static_cast<void>(loud_spectrum.push(0.8F * std::sin(phase)));
+    }
+    const float quiet_peak = *std::max_element(
+        quiet_spectrum.levels().begin(),
+        quiet_spectrum.levels().end());
+    const float loud_peak = *std::max_element(
+        loud_spectrum.levels().begin(),
+        loud_spectrum.levels().end());
+    expect(
+        quiet_peak > 0.5F && loud_peak > 0.5F,
+        L"adaptive display keeps quiet and loud tones visible");
+    expect(
+        std::abs(quiet_peak - loud_peak) < 0.2F,
+        L"adaptive display normalizes visual height without changing audio");
 
     vad::audio::LoopbackMetrics metrics;
     expect(!vad::audio::loopback_is_stable(metrics), L"empty metrics are not stable");

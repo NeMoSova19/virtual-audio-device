@@ -124,9 +124,6 @@ QIcon make_record_icon() {
 }
 
 enum class MediaGlyph {
-    previous,
-    play_pause,
-    next,
     play,
     pause,
     stop,
@@ -141,22 +138,6 @@ QIcon make_media_icon(const MediaGlyph glyph) {
     painter.setBrush(Qt::white);
 
     switch (glyph) {
-    case MediaGlyph::previous:
-        painter.drawRect(QRectF{4, 5, 2.5, 14});
-        painter.drawPolygon(QPolygonF{
-            QPointF{18, 4}, QPointF{18, 20}, QPointF{7, 12}});
-        break;
-    case MediaGlyph::play_pause:
-        painter.drawPolygon(QPolygonF{
-            QPointF{3, 4}, QPointF{3, 20}, QPointF{12, 12}});
-        painter.drawRect(QRectF{15, 5, 2.5, 14});
-        painter.drawRect(QRectF{20, 5, 2.5, 14});
-        break;
-    case MediaGlyph::next:
-        painter.drawPolygon(QPolygonF{
-            QPointF{6, 4}, QPointF{6, 20}, QPointF{17, 12}});
-        painter.drawRect(QRectF{17.5, 5, 2.5, 14});
-        break;
     case MediaGlyph::play:
         painter.drawPolygon(QPolygonF{
             QPointF{6, 4}, QPointF{6, 20}, QPointF{19, 12}});
@@ -488,15 +469,15 @@ void MainWindow::build_interface() {
     playback_actions->setSpacing(10);
     auto add_media_button = [this, playback_actions](
                                 const QString& text,
-                                const QIcon& icon,
+                                const QString& accessible_name,
                                 const WORD virtual_key,
                                 const bool primary) {
         auto* const button = new QPushButton{text};
         button->setObjectName(primary
             ? QStringLiteral("playbackPrimaryButton")
             : QStringLiteral("playbackButton"));
-        button->setIcon(icon);
-        button->setToolTip(text);
+        button->setAccessibleName(accessible_name);
+        button->setToolTip(accessible_name);
         connect(button, &QPushButton::clicked, this, [this, virtual_key] {
             if (!send_media_key(virtual_key)) {
                 show_error(QStringLiteral("Windows не приняла мультимедийную команду."));
@@ -507,18 +488,18 @@ void MainWindow::build_interface() {
         playback_actions->addWidget(button, primary ? 2 : 1);
     };
     add_media_button(
-        QStringLiteral("Предыдущий"),
-        make_media_icon(MediaGlyph::previous),
+        QStringLiteral("│◀  Предыдущий"),
+        QStringLiteral("Предыдущий трек"),
         VK_MEDIA_PREV_TRACK,
         false);
     add_media_button(
-        QStringLiteral("Воспроизвести / пауза"),
-        make_media_icon(MediaGlyph::play_pause),
+        QStringLiteral("▶Ⅱ  Воспроизвести / пауза"),
+        QStringLiteral("Воспроизвести или поставить на паузу"),
         VK_MEDIA_PLAY_PAUSE,
         true);
     add_media_button(
-        QStringLiteral("Следующий"),
-        make_media_icon(MediaGlyph::next),
+        QStringLiteral("▶│  Следующий"),
+        QStringLiteral("Следующий трек"),
         VK_MEDIA_NEXT_TRACK,
         false);
     playback_layout->addLayout(playback_actions);

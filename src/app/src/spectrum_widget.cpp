@@ -6,11 +6,13 @@
 #include <QtGui/QPainter>
 #include <QtGui/QPaintEvent>
 
+#include <vad/audio_engine.hpp>
+
 namespace vad::app {
 
 SpectrumWidget::SpectrumWidget(QWidget* const parent)
     : QWidget{parent},
-      levels_(48, 0.0F) {
+      levels_(audio::default_spectrum_band_count, 0.0F) {
     setMinimumHeight(80);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAccessibleName(QStringLiteral("Живой частотный спектр выбранного устройства"));
