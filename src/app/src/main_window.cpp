@@ -679,14 +679,41 @@ void MainWindow::apply_physical_endpoints(
         return;
     }
 
+    const auto default_endpoint = std::find_if(
+        endpoints.begin(),
+        endpoints.end(),
+        [](const audio::RenderEndpoint& endpoint) {
+            return endpoint.is_default;
+        });
+    const bool has_default_endpoint = default_endpoint != endpoints.end();
+    const QString new_default_id = has_default_endpoint
+        ? QString::fromStdWString(default_endpoint->id)
+        : QString{};
+    const QString default_label = has_default_endpoint
+        ? QStringLiteral("Устройство по умолчанию — %1")
+              .arg(QString::fromStdWString(default_endpoint->name))
+        : QString{};
+
+    const int default_item_count = has_default_endpoint ? 1 : 0;
     bool endpoint_list_unchanged =
-        endpoint_combo_->count() == static_cast<int>(endpoints.size());
-    for (int index = 0;
-         endpoint_list_unchanged && index < endpoint_combo_->count();
-         ++index) {
+        default_endpoint_id_ == new_default_id &&
+        endpoint_combo_->count() ==
+            static_cast<int>(endpoints.size()) + default_item_count;
+    int combo_index = 0;
+    if (endpoint_list_unchanged && has_default_endpoint) {
         endpoint_list_unchanged =
-            endpoint_combo_->itemData(index).toString() ==
-            QString::fromStdWString(endpoints[static_cast<std::size_t>(index)].id);
+            endpoint_combo_->itemData(0).toString().isEmpty() &&
+            endpoint_combo_->itemText(0) == default_label;
+        combo_index = 1;
+    }
+    for (std::size_t endpoint_index = 0;
+         endpoint_list_unchanged && endpoint_index < endpoints.size();
+         ++endpoint_index, ++combo_index) {
+        endpoint_list_unchanged =
+            endpoint_combo_->itemData(combo_index).toString() ==
+                QString::fromStdWString(endpoints[endpoint_index].id) &&
+            endpoint_combo_->itemText(combo_index) ==
+                QString::fromStdWString(endpoints[endpoint_index].name);
     }
     if (endpoint_status_initialized_ && endpoint_list_unchanged) {
         update_recording_controls();
@@ -695,25 +722,32 @@ void MainWindow::apply_physical_endpoints(
     }
 
     const bool had_endpoint = endpoint_combo_->count() != 0;
+    const bool selected_default =
+        endpoint_combo_->currentIndex() == 0 &&
+        endpoint_combo_->currentData().toString().isEmpty();
     const QString selected_id = endpoint_combo_->currentData().toString();
     const QSignalBlocker endpoint_signals{endpoint_combo_};
     endpoint_combo_->clear();
     int default_index = -1;
     int selected_index = -1;
+    if (has_default_endpoint) {
+        default_index = endpoint_combo_->count();
+        endpoint_combo_->addItem(default_label, QString{});
+    }
     for (const auto& endpoint : endpoints) {
         const int index = endpoint_combo_->count();
         endpoint_combo_->addItem(
             QString::fromStdWString(endpoint.name),
             QString::fromStdWString(endpoint.id));
-        if (endpoint.is_default) {
-            default_index = index;
-        }
         if (!selected_id.isEmpty() &&
             selected_id == QString::fromStdWString(endpoint.id)) {
             selected_index = index;
         }
     }
-    if (selected_index >= 0) {
+    default_endpoint_id_ = new_default_id;
+    if (selected_default && default_index >= 0) {
+        endpoint_combo_->setCurrentIndex(default_index);
+    } else if (selected_index >= 0) {
         endpoint_combo_->setCurrentIndex(selected_index);
     } else if (default_index >= 0) {
         endpoint_combo_->setCurrentIndex(default_index);
@@ -1058,14 +1092,17 @@ void MainWindow::update_recording_controls() {
 }
 
 void MainWindow::restart_spectrum_analyzer() {
-    const QString endpoint_id = endpoint_combo_->currentData().toString();
-    if (endpoint_id.isEmpty()) {
+    if (endpoint_combo_->currentIndex() < 0) {
         spectrum_analyzer_.stop();
         spectrum_endpoint_id_.clear();
         spectrum_widget_->set_levels({});
         return;
     }
-    if (endpoint_id == spectrum_endpoint_id_ && spectrum_analyzer_.running()) {
+    const QString endpoint_id = endpoint_combo_->currentData().toString();
+    const QString spectrum_key = endpoint_id.isEmpty()
+        ? QStringLiteral("default:%1").arg(default_endpoint_id_)
+        : endpoint_id;
+    if (spectrum_key == spectrum_endpoint_id_ && spectrum_analyzer_.running()) {
         return;
     }
 
@@ -1077,7 +1114,7 @@ void MainWindow::restart_spectrum_analyzer() {
         spectrum_widget_->set_levels({});
         return;
     }
-    spectrum_endpoint_id_ = endpoint_id;
+    spectrum_endpoint_id_ = spectrum_key;
 }
 
 void MainWindow::update_spectrum() {

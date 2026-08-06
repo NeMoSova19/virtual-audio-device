@@ -157,6 +157,48 @@ int wmain() {
         std::abs(dominant_frequency - test_frequency) < 250.0F,
         L"FFT identifies a 1 kHz test tone in the expected logarithmic band");
 
+    vad::audio::detail::SpectrumFft high_frequency_spectrum;
+    expect(
+        vad::audio::detail::SpectrumFft::frame_size <= 8'192 &&
+            vad::audio::detail::SpectrumFft::hop_size <= 2'048 &&
+            SUCCEEDED(high_frequency_spectrum.initialize(
+                96'000,
+                vad::audio::default_spectrum_band_count)),
+        L"FFT uses a responsive production window at 96 kHz");
+    constexpr float high_test_frequency = 8'000.0F;
+    for (std::uint32_t index = 0;
+         index < vad::audio::detail::SpectrumFft::frame_size;
+         ++index) {
+        const float sample = 0.4F * std::sin(
+            2.0F * std::numbers::pi_v<float> * high_test_frequency *
+            static_cast<float>(index) / 96'000.0F);
+        static_cast<void>(high_frequency_spectrum.push(sample));
+    }
+    const auto high_levels = high_frequency_spectrum.levels();
+    const auto high_dominant = static_cast<std::uint32_t>(std::distance(
+        high_levels.begin(),
+        std::max_element(high_levels.begin(), high_levels.end())));
+    const float high_dominant_frequency =
+        high_frequency_spectrum.band_center_frequency(high_dominant);
+    expect(
+        *std::max_element(high_levels.begin(), high_levels.end()) > 0.5F &&
+            std::abs(high_dominant_frequency - high_test_frequency) < 1'000.0F,
+        L"FFT keeps frequencies above 1 kHz visible in the analyzer");
+    bool fast_update_ready = false;
+    for (std::uint32_t index = vad::audio::detail::SpectrumFft::frame_size;
+         index < vad::audio::detail::SpectrumFft::frame_size +
+             vad::audio::detail::SpectrumFft::hop_size;
+         ++index) {
+        const float sample = 0.4F * std::sin(
+            2.0F * std::numbers::pi_v<float> * high_test_frequency *
+            static_cast<float>(index) / 96'000.0F);
+        fast_update_ready = high_frequency_spectrum.push(sample) ||
+            fast_update_ready;
+    }
+    expect(
+        fast_update_ready,
+        L"FFT publishes the next visual frame after one short hop");
+
     vad::audio::detail::SpectrumFft quiet_spectrum;
     vad::audio::detail::SpectrumFft loud_spectrum;
     expect(
@@ -196,11 +238,11 @@ int wmain() {
 
     vad::audio::detail::SpectrumFft detailed_spectrum;
     expect(
-        vad::audio::detail::SpectrumFft::frame_size >= 32'768 &&
+        vad::audio::detail::SpectrumFft::frame_size <= 8'192 &&
             SUCCEEDED(detailed_spectrum.initialize(
                 96'000,
                 vad::audio::default_spectrum_band_count)),
-        L"FFT provides fine low-frequency resolution at 96 kHz");
+        L"fractional bands initialize with the responsive FFT window");
     std::uint32_t random_state = 0x5A17'B4C3U;
     for (std::uint32_t index = 0;
          index < vad::audio::detail::SpectrumFft::frame_size;

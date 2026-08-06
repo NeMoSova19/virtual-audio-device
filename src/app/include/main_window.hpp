@@ -106,6 +106,7 @@ private:
     qint64 recording_pause_started_ms_{0};
     qint64 recording_paused_total_ms_{0};
     QString continuous_output_path_;
+    QString default_endpoint_id_;
     QString spectrum_endpoint_id_;
     bool endpoint_refresh_in_progress_{false};
     bool endpoint_status_initialized_{false};
