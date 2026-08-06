@@ -20,9 +20,10 @@ class QPushButton;
 class QProgressBar;
 class QSystemTrayIcon;
 class QTimer;
-class QToolButton;
 
 namespace vad::app {
+
+class SpectrumWidget;
 
 class MainWindow final : public QWidget {
 public:
@@ -57,6 +58,8 @@ private:
         const QString& output_path);
     void update_continuous_recording_status();
     void update_recording_controls();
+    void restart_spectrum_analyzer();
+    void update_spectrum();
     [[nodiscard]] QString choose_recording_path(const QString& name_prefix);
     void apply_physical_recording(
         HRESULT result,
@@ -86,20 +89,26 @@ private:
     QPushButton* recording_start_button_{nullptr};
     QPushButton* recording_pause_button_{nullptr};
     QPushButton* recording_stop_button_{nullptr};
-    QToolButton* refresh_button_{nullptr};
     QProgressBar* progress_{nullptr};
     QComboBox* endpoint_combo_{nullptr};
+    SpectrumWidget* spectrum_widget_{nullptr};
     QSystemTrayIcon* tray_icon_{nullptr};
     QAction* tray_status_action_{nullptr};
     QAction* tray_enable_action_{nullptr};
     QAction* tray_disable_action_{nullptr};
-    QAction* tray_refresh_action_{nullptr};
     audio::LoopbackRecordingSession recording_session_;
+    audio::LoopbackSpectrumAnalyzer spectrum_analyzer_;
+    audio::SpectrumSnapshot spectrum_snapshot_;
     QTimer* recording_status_timer_{nullptr};
+    QTimer* endpoint_refresh_timer_{nullptr};
+    QTimer* spectrum_timer_{nullptr};
     QElapsedTimer recording_elapsed_;
     qint64 recording_pause_started_ms_{0};
     qint64 recording_paused_total_ms_{0};
     QString continuous_output_path_;
+    QString spectrum_endpoint_id_;
+    bool endpoint_refresh_in_progress_{false};
+    bool endpoint_status_initialized_{false};
     bool tray_notification_shown_{false};
     bool quit_requested_{false};
 };

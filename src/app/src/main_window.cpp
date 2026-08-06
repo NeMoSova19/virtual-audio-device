@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "spectrum_widget.hpp"
 
 #include <Windows.h>
 
@@ -7,6 +8,7 @@
 #include <utility>
 
 #include <QtCore/QMetaObject>
+#include <QtCore/QSignalBlocker>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -19,6 +21,7 @@
 #include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
+#include <QtGui/QPolygonF>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
@@ -29,8 +32,6 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QSystemTrayIcon>
-#include <QtWidgets/QStyle>
-#include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
 
 #include <vad/errors.hpp>
@@ -111,6 +112,78 @@ QIcon make_tray_icon(const QColor& color) {
     return QIcon{pixmap};
 }
 
+QIcon make_record_icon() {
+    QPixmap pixmap{24, 24};
+    pixmap.fill(Qt::transparent);
+    QPainter painter{&pixmap};
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::white);
+    painter.drawEllipse(QRectF{6, 6, 12, 12});
+    return QIcon{pixmap};
+}
+
+enum class MediaGlyph {
+    previous,
+    play_pause,
+    next,
+    play,
+    pause,
+    stop,
+};
+
+QIcon make_media_icon(const MediaGlyph glyph) {
+    QPixmap pixmap{24, 24};
+    pixmap.fill(Qt::transparent);
+    QPainter painter{&pixmap};
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::white);
+
+    switch (glyph) {
+    case MediaGlyph::previous:
+        painter.drawRect(QRectF{4, 5, 2.5, 14});
+        painter.drawPolygon(QPolygonF{
+            QPointF{18, 4}, QPointF{18, 20}, QPointF{7, 12}});
+        break;
+    case MediaGlyph::play_pause:
+        painter.drawPolygon(QPolygonF{
+            QPointF{3, 4}, QPointF{3, 20}, QPointF{12, 12}});
+        painter.drawRect(QRectF{15, 5, 2.5, 14});
+        painter.drawRect(QRectF{20, 5, 2.5, 14});
+        break;
+    case MediaGlyph::next:
+        painter.drawPolygon(QPolygonF{
+            QPointF{6, 4}, QPointF{6, 20}, QPointF{17, 12}});
+        painter.drawRect(QRectF{17.5, 5, 2.5, 14});
+        break;
+    case MediaGlyph::play:
+        painter.drawPolygon(QPolygonF{
+            QPointF{6, 4}, QPointF{6, 20}, QPointF{19, 12}});
+        break;
+    case MediaGlyph::pause:
+        painter.drawRect(QRectF{6, 5, 4, 14});
+        painter.drawRect(QRectF{14, 5, 4, 14});
+        break;
+    case MediaGlyph::stop:
+        painter.drawRect(QRectF{6, 6, 12, 12});
+        break;
+    }
+    return QIcon{pixmap};
+}
+
+bool send_media_key(const WORD virtual_key) noexcept {
+    std::array<INPUT, 2> inputs{};
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = virtual_key;
+    inputs[1] = inputs[0];
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    return SendInput(
+        static_cast<UINT>(inputs.size()),
+        inputs.data(),
+        sizeof(INPUT)) == static_cast<UINT>(inputs.size());
+}
+
 }  // namespace
 
 MainWindow::MainWindow(
@@ -126,23 +199,23 @@ MainWindow::MainWindow(
     setup_system_tray(enable_system_tray);
     if constexpr (physical_loopback_mode) {
         set_physical_busy(false);
-        status_title_->setText(QStringLiteral("Физический loopback-режим"));
-        status_detail_->setText(QStringLiteral(
-            "Выберите устройство, на котором сейчас воспроизводится звук. "
-            "Модуль виртуального драйвера сохранён, но временно заморожен."));
+        status_title_->setText(QStringLiteral("Проверяем аудиоустройства…"));
+        status_detail_->clear();
+        status_detail_->hide();
         status_dot_->setStyleSheet(QStringLiteral(
             "background: #6f819b; border: 3px solid #6f819b; border-radius: 7px;"));
     } else {
         apply_device_state(DeviceState::off);
     }
     setWindowTitle(QStringLiteral("Virtual Audio Device"));
-    setMinimumSize(620, 520);
-    resize(680, 560);
+    setMinimumSize(620, 620);
+    resize(680, 650);
 
     if (auto_refresh) {
         QTimer::singleShot(0, this, [this] {
             if constexpr (physical_loopback_mode) {
                 refresh_physical_endpoints();
+                endpoint_refresh_timer_->start();
             } else {
                 dispatch(ipc::Command::status);
             }
@@ -151,6 +224,13 @@ MainWindow::MainWindow(
 }
 
 MainWindow::~MainWindow() {
+    if (endpoint_refresh_timer_ != nullptr) {
+        endpoint_refresh_timer_->stop();
+    }
+    if (spectrum_timer_ != nullptr) {
+        spectrum_timer_->stop();
+    }
+    spectrum_analyzer_.stop();
     worker_pool_.clear();
     worker_pool_.waitForDone();
     audio::RecordingReport ignored;
@@ -190,7 +270,8 @@ void MainWindow::build_interface() {
         }
         QWidget#rootWindow { background: #0b1220; }
         QLabel { background: transparent; }
-        QFrame#headerCard, QFrame#statusCard, QFrame#formatCard {
+        QFrame#headerCard, QFrame#statusCard, QFrame#formatCard,
+        QFrame#playbackCard, QFrame#recordingCard {
             background: #121c2e;
             border: 1px solid #22314a;
             border-radius: 16px;
@@ -207,7 +288,7 @@ void MainWindow::build_interface() {
             font-size: 23px;
             font-weight: 700;
         }
-        QLabel#subtitle, QLabel#muted, QLabel#footer {
+        QLabel#subtitle, QLabel#muted {
             color: #8fa1ba;
         }
         QLabel#statusTitle {
@@ -218,13 +299,6 @@ void MainWindow::build_interface() {
         QLabel#statusDetail {
             color: #a9b8cc;
             font-size: 14px;
-        }
-        QLabel#chip {
-            background: #18263d;
-            border: 1px solid #2a3d5d;
-            border-radius: 10px;
-            color: #c9d6e8;
-            padding: 7px 11px;
         }
         QLabel#error {
             background: #321922;
@@ -241,34 +315,40 @@ void MainWindow::build_interface() {
             min-height: 44px;
             padding: 0 22px;
         }
-        QPushButton#enableButton {
+        QPushButton#recordButton {
             background: #2477f3;
             color: white;
         }
-        QPushButton#enableButton:hover { background: #3686ff; }
-        QPushButton#disableButton {
+        QPushButton#recordButton:hover { background: #3686ff; }
+        QPushButton#pauseButton, QPushButton#playbackButton {
             background: #25344c;
             color: #eef4ff;
         }
-        QPushButton#disableButton:hover { background: #30425f; }
+        QPushButton#pauseButton:hover, QPushButton#playbackButton:hover {
+            background: #30425f;
+        }
+        QPushButton#playbackPrimaryButton {
+            background: #2477f3;
+            color: white;
+        }
+        QPushButton#playbackPrimaryButton:hover { background: #3686ff; }
+        QPushButton#stopButton {
+            background: #321922;
+            border: 1px solid #713043;
+            color: #ffb8c4;
+        }
+        QPushButton#stopButton:hover { background: #45202d; }
         QPushButton:disabled {
             background: #182235;
             color: #60718a;
+            border-color: #25344c;
         }
-        QPushButton#enableButton:disabled, QPushButton#disableButton:disabled {
+        QPushButton#recordButton:disabled, QPushButton#pauseButton:disabled,
+        QPushButton#stopButton:disabled {
             background: #182235;
             color: #60718a;
         }
-        QToolButton {
-            background: #1b2940;
-            border: 1px solid #2b3c59;
-            border-radius: 9px;
-            color: #b8c6da;
-            min-height: 34px;
-            padding: 0 12px;
-        }
-        QToolButton:hover { background: #243550; }
-        QToolButton:disabled { color: #596981; }
+        QPushButton#stopButton:disabled { border-color: #25344c; }
         QComboBox {
             background: #18263d;
             border: 1px solid #2a3d5d;
@@ -290,7 +370,7 @@ void MainWindow::build_interface() {
 
     auto* const root = new QVBoxLayout{this};
     root->setContentsMargins(28, 26, 28, 22);
-    root->setSpacing(16);
+    root->setSpacing(12);
 
     auto* const header = new QFrame;
     header->setObjectName(QStringLiteral("headerCard"));
@@ -315,17 +395,6 @@ void MainWindow::build_interface() {
     heading->addWidget(subtitle);
     header_layout->addLayout(heading, 1);
 
-    refresh_button_ = new QToolButton;
-    refresh_button_->setText(QStringLiteral("Обновить"));
-    refresh_button_->setToolTip(QStringLiteral("Обновить список физических устройств вывода"));
-    connect(refresh_button_, &QToolButton::clicked, this, [this] {
-        if constexpr (physical_loopback_mode) {
-            refresh_physical_endpoints();
-        } else {
-            dispatch(ipc::Command::status);
-        }
-    });
-    header_layout->addWidget(refresh_button_);
     root->addWidget(header);
 
     auto* const status_card = new QFrame;
@@ -338,7 +407,7 @@ void MainWindow::build_interface() {
     status_row->setSpacing(12);
     status_dot_ = new QLabel;
     status_dot_->setFixedSize(14, 14);
-    status_row->addWidget(status_dot_, 0, Qt::AlignTop);
+    status_row->addWidget(status_dot_, 0, Qt::AlignVCenter);
 
     auto* const status_copy = new QVBoxLayout;
     status_copy->setSpacing(4);
@@ -368,8 +437,8 @@ void MainWindow::build_interface() {
     auto* const format_card = new QFrame;
     format_card->setObjectName(QStringLiteral("formatCard"));
     auto* const format_layout = new QVBoxLayout{format_card};
-    format_layout->setContentsMargins(20, 16, 20, 16);
-    format_layout->setSpacing(10);
+    format_layout->setContentsMargins(20, 14, 20, 14);
+    format_layout->setSpacing(8);
     auto* const format_title = new QLabel{QStringLiteral("Источник записи")};
     format_title->setObjectName(QStringLiteral("muted"));
     format_layout->addWidget(format_title);
@@ -378,89 +447,146 @@ void MainWindow::build_interface() {
     endpoint_combo_->setAccessibleName(QStringLiteral("Физическое устройство для loopback-записи"));
     format_layout->addWidget(endpoint_combo_);
 
-    auto* const chips = new QHBoxLayout;
-    chips->setSpacing(8);
-    for (const QString& text : {
-             QStringLiteral("Стерео"),
-             QStringLiteral("Нативная частота"),
-             QStringLiteral("Нативный WAV"),
-             QStringLiteral("WASAPI loopback")}) {
-        auto* const chip = new QLabel{text};
-        chip->setObjectName(QStringLiteral("chip"));
-        chip->setAlignment(Qt::AlignCenter);
-        chips->addWidget(chip);
-    }
-    chips->addStretch(1);
-    format_layout->addLayout(chips);
+    spectrum_widget_ = new SpectrumWidget;
+    format_layout->addWidget(spectrum_widget_);
+    connect(
+        endpoint_combo_,
+        &QComboBox::currentIndexChanged,
+        this,
+        [this](const int) {
+            restart_spectrum_analyzer();
+        });
+
     root->addWidget(format_card);
 
-    auto* const actions = new QHBoxLayout;
-    actions->setSpacing(10);
-    enable_button_ = new QPushButton{QStringLiteral("Записать 10 секунд")};
-    enable_button_->setObjectName(QStringLiteral("enableButton"));
-    enable_button_->setAccessibleName(QStringLiteral("Начать десятисекундную loopback-запись"));
+    enable_button_ = new QPushButton{this};
+    enable_button_->hide();
     connect(enable_button_, &QPushButton::clicked, this, [this] {
-        if constexpr (physical_loopback_mode) {
-            start_physical_recording();
-        } else {
+        if constexpr (!physical_loopback_mode) {
             dispatch(ipc::Command::enable);
         }
     });
-    actions->addWidget(enable_button_, 1);
 
-    disable_button_ = new QPushButton{QStringLiteral("Виртуальный драйвер заморожен")};
-    disable_button_->setObjectName(QStringLiteral("disableButton"));
-    disable_button_->setAccessibleName(QStringLiteral("Модуль виртуального драйвера заморожен"));
+    disable_button_ = new QPushButton{this};
+    disable_button_->hide();
     connect(disable_button_, &QPushButton::clicked, this, [this] {
         if constexpr (!physical_loopback_mode) {
             dispatch(ipc::Command::disable);
         }
     });
-    actions->addWidget(disable_button_);
-    root->addLayout(actions);
+
+    auto* const playback_card = new QFrame;
+    playback_card->setObjectName(QStringLiteral("playbackCard"));
+    auto* const playback_layout = new QVBoxLayout{playback_card};
+    playback_layout->setContentsMargins(20, 16, 20, 18);
+    playback_layout->setSpacing(10);
+    auto* const playback_title = new QLabel{QStringLiteral("Воспроизведение на ПК")};
+    playback_title->setObjectName(QStringLiteral("muted"));
+    playback_layout->addWidget(playback_title);
+
+    auto* const playback_actions = new QHBoxLayout;
+    playback_actions->setSpacing(10);
+    auto add_media_button = [this, playback_actions](
+                                const QString& text,
+                                const QIcon& icon,
+                                const WORD virtual_key,
+                                const bool primary) {
+        auto* const button = new QPushButton{text};
+        button->setObjectName(primary
+            ? QStringLiteral("playbackPrimaryButton")
+            : QStringLiteral("playbackButton"));
+        button->setIcon(icon);
+        button->setToolTip(text);
+        connect(button, &QPushButton::clicked, this, [this, virtual_key] {
+            if (!send_media_key(virtual_key)) {
+                show_error(QStringLiteral("Windows не приняла мультимедийную команду."));
+            } else {
+                clear_error();
+            }
+        });
+        playback_actions->addWidget(button, primary ? 2 : 1);
+    };
+    add_media_button(
+        QStringLiteral("Предыдущий"),
+        make_media_icon(MediaGlyph::previous),
+        VK_MEDIA_PREV_TRACK,
+        false);
+    add_media_button(
+        QStringLiteral("Воспроизвести / пауза"),
+        make_media_icon(MediaGlyph::play_pause),
+        VK_MEDIA_PLAY_PAUSE,
+        true);
+    add_media_button(
+        QStringLiteral("Следующий"),
+        make_media_icon(MediaGlyph::next),
+        VK_MEDIA_NEXT_TRACK,
+        false);
+    playback_layout->addLayout(playback_actions);
+    root->addWidget(playback_card);
+
+    auto* const recording_card = new QFrame;
+    recording_card->setObjectName(QStringLiteral("recordingCard"));
+    auto* const recording_layout = new QVBoxLayout{recording_card};
+    recording_layout->setContentsMargins(20, 16, 20, 18);
+    recording_layout->setSpacing(10);
+    auto* const recording_title = new QLabel{QStringLiteral("Запись")};
+    recording_title->setObjectName(QStringLiteral("muted"));
+    recording_layout->addWidget(recording_title);
 
     auto* const recording_actions = new QHBoxLayout;
     recording_actions->setSpacing(10);
 
     recording_start_button_ = new QPushButton{QStringLiteral("Начать запись")};
-    recording_start_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+    recording_start_button_->setObjectName(QStringLiteral("recordButton"));
+    recording_start_button_->setIcon(make_record_icon());
     recording_start_button_->setAccessibleName(QStringLiteral("Начать непрерывную loopback-запись"));
     connect(recording_start_button_, &QPushButton::clicked, this, [this] {
         start_continuous_recording();
     });
-    recording_actions->addWidget(recording_start_button_, 1);
+    recording_actions->addWidget(recording_start_button_, 2);
 
     recording_pause_button_ = new QPushButton{QStringLiteral("Пауза")};
-    recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+    recording_pause_button_->setObjectName(QStringLiteral("pauseButton"));
+    recording_pause_button_->setIcon(make_media_icon(MediaGlyph::pause));
     recording_pause_button_->setAccessibleName(QStringLiteral("Поставить запись на паузу"));
     recording_pause_button_->setEnabled(false);
     connect(recording_pause_button_, &QPushButton::clicked, this, [this] {
         toggle_continuous_recording_pause();
     });
-    recording_actions->addWidget(recording_pause_button_);
+    recording_actions->addWidget(recording_pause_button_, 1);
 
-    recording_stop_button_ = new QPushButton{QStringLiteral("Стоп")};
-    recording_stop_button_->setIcon(style()->standardIcon(QStyle::SP_MediaStop));
+    recording_stop_button_ = new QPushButton{QStringLiteral("Остановить")};
+    recording_stop_button_->setObjectName(QStringLiteral("stopButton"));
+    recording_stop_button_->setIcon(make_media_icon(MediaGlyph::stop));
     recording_stop_button_->setAccessibleName(QStringLiteral("Остановить и сохранить запись"));
     recording_stop_button_->setEnabled(false);
     connect(recording_stop_button_, &QPushButton::clicked, this, [this] {
         stop_continuous_recording();
     });
-    recording_actions->addWidget(recording_stop_button_);
-    root->addLayout(recording_actions);
+    recording_actions->addWidget(recording_stop_button_, 1);
+    recording_layout->addLayout(recording_actions);
+    root->addWidget(recording_card);
 
     recording_status_timer_ = new QTimer{this};
     recording_status_timer_->setInterval(250);
     connect(recording_status_timer_, &QTimer::timeout, this, [this] {
         update_continuous_recording_status();
     });
-    root->addStretch(1);
 
-    auto* const footer = new QLabel{
-        QStringLiteral("WASAPI loopback  •  несжатый WAV  •  BitLocker и Secure Boot не изменяются")};
-    footer->setObjectName(QStringLiteral("footer"));
-    footer->setAlignment(Qt::AlignCenter);
-    root->addWidget(footer);
+    endpoint_refresh_timer_ = new QTimer{this};
+    endpoint_refresh_timer_->setInterval(2'000);
+    connect(endpoint_refresh_timer_, &QTimer::timeout, this, [this] {
+        refresh_physical_endpoints();
+    });
+
+    spectrum_timer_ = new QTimer{this};
+    spectrum_timer_->setInterval(40);
+    connect(spectrum_timer_, &QTimer::timeout, this, [this] {
+        update_spectrum();
+    });
+    spectrum_timer_->start();
+
+    root->addStretch(1);
 }
 
 void MainWindow::setup_system_tray(const bool enabled) {
@@ -481,21 +607,12 @@ void MainWindow::setup_system_tray(const bool enabled) {
         show_from_tray();
     });
 
-    tray_refresh_action_ = tray_menu->addAction(QStringLiteral("Обновить устройства"));
-    connect(tray_refresh_action_, &QAction::triggered, this, [this] {
-        if constexpr (physical_loopback_mode) {
-            refresh_physical_endpoints();
-        } else {
-            dispatch(ipc::Command::status);
-        }
-    });
-
     tray_menu->addSeparator();
-    tray_enable_action_ = tray_menu->addAction(QStringLiteral("Записать 10 секунд"));
+    tray_enable_action_ = tray_menu->addAction(QStringLiteral("Начать запись…"));
     connect(tray_enable_action_, &QAction::triggered, this, [this] {
         if constexpr (physical_loopback_mode) {
             show_from_tray();
-            start_physical_recording();
+            start_continuous_recording();
         } else {
             dispatch(ipc::Command::enable);
         }
@@ -534,11 +651,17 @@ void MainWindow::setup_system_tray(const bool enabled) {
 }
 
 void MainWindow::refresh_physical_endpoints() {
-    if (busy_) {
+    const auto state = recording_session_.state();
+    const bool recording_active =
+        state == audio::RecordingSessionState::starting ||
+        state == audio::RecordingSessionState::recording ||
+        state == audio::RecordingSessionState::paused ||
+        state == audio::RecordingSessionState::stopping;
+    if (busy_ || endpoint_refresh_in_progress_ || recording_active) {
         return;
     }
 
-    set_physical_busy(true, QStringLiteral("Ищем активные устройства вывода…"));
+    endpoint_refresh_in_progress_ = true;
     worker_pool_.start([this] {
         std::vector<audio::RenderEndpoint> endpoints;
         const HRESULT result = audio::enumerate_active_render_endpoints(endpoints);
@@ -554,24 +677,48 @@ void MainWindow::refresh_physical_endpoints() {
 void MainWindow::apply_physical_endpoints(
     const HRESULT result,
     const std::vector<audio::RenderEndpoint>& endpoints) {
-    set_physical_busy(false);
-    endpoint_combo_->clear();
-
-    if (FAILED(result)) {
-        status_title_->setText(QStringLiteral("Не удалось получить устройства"));
-        status_detail_->setText(QStringLiteral(
-            "Windows Core Audio не вернул список активных физических выходов."));
-        status_dot_->setStyleSheet(QStringLiteral(
-            "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
-        enable_button_->setEnabled(false);
-        show_error(format_hresult(result));
-        update_tray_appearance(
-            QColor{QStringLiteral("#f05d72")},
-            QStringLiteral("ошибка Core Audio"));
+    endpoint_refresh_in_progress_ = false;
+    if (busy_) {
         return;
     }
 
+    if (FAILED(result)) {
+        if (endpoint_combo_->count() == 0) {
+            status_title_->setText(QStringLiteral("Не удалось получить устройства"));
+            status_detail_->clear();
+            status_detail_->hide();
+            status_dot_->setStyleSheet(QStringLiteral(
+                "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
+            show_error(format_hresult(result));
+            update_tray_appearance(
+                QColor{QStringLiteral("#f05d72")},
+                QStringLiteral("ошибка Core Audio"));
+        }
+        update_recording_controls();
+        return;
+    }
+
+    bool endpoint_list_unchanged =
+        endpoint_combo_->count() == static_cast<int>(endpoints.size());
+    for (int index = 0;
+         endpoint_list_unchanged && index < endpoint_combo_->count();
+         ++index) {
+        endpoint_list_unchanged =
+            endpoint_combo_->itemData(index).toString() ==
+            QString::fromStdWString(endpoints[static_cast<std::size_t>(index)].id);
+    }
+    if (endpoint_status_initialized_ && endpoint_list_unchanged) {
+        update_recording_controls();
+        restart_spectrum_analyzer();
+        return;
+    }
+
+    const bool had_endpoint = endpoint_combo_->count() != 0;
+    const QString selected_id = endpoint_combo_->currentData().toString();
+    const QSignalBlocker endpoint_signals{endpoint_combo_};
+    endpoint_combo_->clear();
     int default_index = -1;
+    int selected_index = -1;
     for (const auto& endpoint : endpoints) {
         const int index = endpoint_combo_->count();
         endpoint_combo_->addItem(
@@ -580,29 +727,36 @@ void MainWindow::apply_physical_endpoints(
         if (endpoint.is_default) {
             default_index = index;
         }
+        if (!selected_id.isEmpty() &&
+            selected_id == QString::fromStdWString(endpoint.id)) {
+            selected_index = index;
+        }
     }
-    if (default_index >= 0) {
+    if (selected_index >= 0) {
+        endpoint_combo_->setCurrentIndex(selected_index);
+    } else if (default_index >= 0) {
         endpoint_combo_->setCurrentIndex(default_index);
     }
 
     const bool has_endpoint = endpoint_combo_->count() != 0;
-    enable_button_->setEnabled(has_endpoint);
-    clear_error();
-
-    status_dot_->setStyleSheet(QStringLiteral(
-        "background: #38cf82; border: 3px solid #38cf82; border-radius: 7px;"));
-    status_title_->setText(has_endpoint
-        ? QStringLiteral("Готово к loopback-записи")
-        : QStringLiteral("Нет активных устройств вывода"));
-    status_detail_->setText(has_endpoint
-        ? QStringLiteral(
-              "Выберите источник, включите музыку или видео и нажмите «Записать 10 секунд». "
-              "Записывается ровно тот звук, который выводится на выбранное устройство.")
-        : QStringLiteral("Подключите динамики или наушники и обновите список."));
-    update_tray_appearance(
-        QColor{has_endpoint ? QStringLiteral("#38cf82") : QStringLiteral("#6f819b")},
-        status_title_->text());
+    const bool availability_changed = had_endpoint != has_endpoint;
+    if (!endpoint_status_initialized_ || availability_changed) {
+        clear_error();
+        status_detail_->clear();
+        status_detail_->hide();
+        status_dot_->setStyleSheet(QStringLiteral(
+            "background: %1; border: 3px solid %1; border-radius: 7px;")
+            .arg(has_endpoint ? QStringLiteral("#38cf82") : QStringLiteral("#6f819b")));
+        status_title_->setText(has_endpoint
+            ? QStringLiteral("Готово к loopback-записи")
+            : QStringLiteral("Нет активных устройств вывода"));
+        update_tray_appearance(
+            QColor{has_endpoint ? QStringLiteral("#38cf82") : QStringLiteral("#6f819b")},
+            status_title_->text());
+    }
+    endpoint_status_initialized_ = true;
     update_recording_controls();
+    restart_spectrum_analyzer();
 }
 
 void MainWindow::start_physical_recording() {
@@ -712,13 +866,15 @@ void MainWindow::start_continuous_recording() {
         return;
     }
 
+    const std::wstring source_endpoint_id =
+        endpoint_combo_->currentData().toString().toStdWString();
     const QString output_path = choose_recording_path(QStringLiteral("loopback"));
     if (output_path.isEmpty()) {
         return;
     }
 
     audio::ContinuousRecordingOptions options;
-    options.source_endpoint_id = endpoint_combo_->currentData().toString().toStdWString();
+    options.source_endpoint_id = source_endpoint_id;
     options.output_path = output_path.toStdWString();
     set_physical_busy(true, QStringLiteral("Запускаем непрерывную loopback-запись…"));
     worker_pool_.start([this, options = std::move(options), output_path] {
@@ -741,7 +897,8 @@ void MainWindow::apply_continuous_recording_start(
             "background: #f05d72; border: 3px solid #f05d72; border-radius: 7px;"));
         status_title_->setText(QStringLiteral("Не удалось начать запись"));
         status_detail_->setText(QStringLiteral(
-            "Обновите список и проверьте, что выбранный аудиовыход активен."));
+            "Проверьте, что выбранный аудиовыход подключён и активен."));
+        status_detail_->show();
         show_error(format_hresult(result));
         update_recording_controls();
         return;
@@ -768,7 +925,7 @@ void MainWindow::toggle_continuous_recording_pause() {
         if (SUCCEEDED(result)) {
             recording_pause_started_ms_ = recording_elapsed_.elapsed();
             recording_pause_button_->setText(QStringLiteral("Продолжить"));
-            recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+            recording_pause_button_->setIcon(make_media_icon(MediaGlyph::play));
             recording_pause_button_->setAccessibleName(QStringLiteral("Продолжить запись"));
             status_title_->setText(QStringLiteral("Запись на паузе"));
         }
@@ -779,7 +936,7 @@ void MainWindow::toggle_continuous_recording_pause() {
                 recording_elapsed_.elapsed() - recording_pause_started_ms_;
             recording_pause_started_ms_ = 0;
             recording_pause_button_->setText(QStringLiteral("Пауза"));
-            recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+            recording_pause_button_->setIcon(make_media_icon(MediaGlyph::pause));
             recording_pause_button_->setAccessibleName(QStringLiteral("Поставить запись на паузу"));
             status_title_->setText(QStringLiteral("Идёт запись"));
         }
@@ -826,7 +983,7 @@ void MainWindow::apply_continuous_recording_stop(
     const QString& output_path) {
     set_physical_busy(false);
     recording_pause_button_->setText(QStringLiteral("Пауза"));
-    recording_pause_button_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+    recording_pause_button_->setIcon(make_media_icon(MediaGlyph::pause));
     recording_pause_button_->setAccessibleName(QStringLiteral("Поставить запись на паузу"));
 
     if (FAILED(result)) {
@@ -859,6 +1016,7 @@ void MainWindow::apply_continuous_recording_stop(
         .arg(report.paused_frames)
         .arg(report.data_bytes)
         .arg(QDir::toNativeSeparators(output_path)));
+    status_detail_->show();
     update_tray_appearance(
         QColor{has_audio_data ? QStringLiteral("#38cf82") : QStringLiteral("#f0b64c")},
         status_title_->text());
@@ -891,6 +1049,7 @@ void MainWindow::update_continuous_recording_status() {
         .arg(active_seconds % 60, 2, 10, QLatin1Char('0'));
     status_detail_->setText(QStringLiteral("Записано %1. Файл: %2")
         .arg(elapsed, QDir::toNativeSeparators(continuous_output_path_)));
+    status_detail_->show();
     update_tray_appearance(
         QColor{state == audio::RecordingSessionState::paused
             ? QStringLiteral("#f0b64c")
@@ -910,12 +1069,43 @@ void MainWindow::update_recording_controls() {
     const bool has_endpoint = endpoint_combo_->count() != 0;
 
     endpoint_combo_->setEnabled(!busy_ && !active);
-    refresh_button_->setEnabled(!busy_ && !active);
     enable_button_->setEnabled(!busy_ && !active && has_endpoint);
     recording_start_button_->setEnabled(!busy_ && !active && has_endpoint);
     recording_pause_button_->setEnabled(!busy_ && (recording || paused));
     recording_stop_button_->setEnabled(!busy_ && (recording || paused));
     sync_tray_actions();
+}
+
+void MainWindow::restart_spectrum_analyzer() {
+    const QString endpoint_id = endpoint_combo_->currentData().toString();
+    if (endpoint_id.isEmpty()) {
+        spectrum_analyzer_.stop();
+        spectrum_endpoint_id_.clear();
+        spectrum_widget_->set_levels({});
+        return;
+    }
+    if (endpoint_id == spectrum_endpoint_id_ && spectrum_analyzer_.running()) {
+        return;
+    }
+
+    const HRESULT result = spectrum_analyzer_.start(
+        endpoint_id.toStdWString(),
+        audio::default_spectrum_band_count);
+    if (FAILED(result)) {
+        spectrum_endpoint_id_.clear();
+        spectrum_widget_->set_levels({});
+        return;
+    }
+    spectrum_endpoint_id_ = endpoint_id;
+}
+
+void MainWindow::update_spectrum() {
+    if (FAILED(spectrum_analyzer_.get_snapshot(spectrum_snapshot_)) ||
+        FAILED(spectrum_snapshot_.result)) {
+        spectrum_widget_->set_levels({});
+        return;
+    }
+    spectrum_widget_->set_levels(spectrum_snapshot_.levels);
 }
 
 void MainWindow::set_physical_busy(
@@ -926,6 +1116,7 @@ void MainWindow::set_physical_busy(
     disable_button_->setEnabled(false);
     if (busy) {
         status_detail_->setText(detail);
+        status_detail_->show();
         update_tray_appearance(QColor{QStringLiteral("#f0b64c")}, detail);
     }
     update_recording_controls();
@@ -954,9 +1145,14 @@ void MainWindow::sync_tray_actions() {
         return;
     }
 
-    tray_refresh_action_->setEnabled(!busy_);
-    tray_enable_action_->setEnabled(!busy_ && enable_button_->isEnabled());
-    tray_disable_action_->setEnabled(!busy_ && disable_button_->isEnabled());
+    if constexpr (physical_loopback_mode) {
+        tray_enable_action_->setEnabled(
+            !busy_ && recording_start_button_->isEnabled());
+        tray_disable_action_->setEnabled(false);
+    } else {
+        tray_enable_action_->setEnabled(!busy_ && enable_button_->isEnabled());
+        tray_disable_action_->setEnabled(!busy_ && disable_button_->isEnabled());
+    }
 }
 
 void MainWindow::update_tray_appearance(
@@ -1159,7 +1355,6 @@ void MainWindow::clear_error() {
 void MainWindow::set_busy(const bool busy, const ipc::Command command) {
     busy_ = busy;
     progress_->setVisible(busy);
-    refresh_button_->setEnabled(!busy);
 
     if (busy) {
         enable_button_->setEnabled(false);

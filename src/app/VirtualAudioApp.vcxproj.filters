@@ -17,9 +17,15 @@
     <ClCompile Include="src\main_window.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\spectrum_widget.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\main_window.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\spectrum_widget.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

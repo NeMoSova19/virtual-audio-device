@@ -11,6 +11,7 @@ namespace vad::audio {
 
 inline constexpr std::uint32_t minimum_probe_duration_ms = 1;
 inline constexpr std::uint32_t maximum_probe_duration_ms = 60'000;
+inline constexpr std::uint32_t default_spectrum_band_count = 48;
 
 struct AudioFormat final {
     std::uint16_t channels{0};
@@ -109,6 +110,33 @@ public:
     [[nodiscard]] HRESULT resume() noexcept;
     [[nodiscard]] HRESULT stop(RecordingReport& report) noexcept;
     [[nodiscard]] RecordingSessionState state() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+struct SpectrumSnapshot final {
+    HRESULT result{E_PENDING};
+    std::uint32_t sample_rate{0};
+    bool running{false};
+    std::vector<float> levels;
+};
+
+class LoopbackSpectrumAnalyzer final {
+public:
+    LoopbackSpectrumAnalyzer();
+    ~LoopbackSpectrumAnalyzer();
+
+    LoopbackSpectrumAnalyzer(const LoopbackSpectrumAnalyzer&) = delete;
+    LoopbackSpectrumAnalyzer& operator=(const LoopbackSpectrumAnalyzer&) = delete;
+
+    [[nodiscard]] HRESULT start(
+        const std::wstring& source_endpoint_id,
+        std::uint32_t band_count = default_spectrum_band_count) noexcept;
+    void stop() noexcept;
+    [[nodiscard]] HRESULT get_snapshot(SpectrumSnapshot& snapshot) const noexcept;
+    [[nodiscard]] bool running() const noexcept;
 
 private:
     struct Impl;

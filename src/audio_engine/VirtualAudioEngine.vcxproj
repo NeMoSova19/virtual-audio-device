@@ -43,11 +43,14 @@
   <ItemGroup>
     <ClCompile Include="src\audio_ring_buffer.cpp" />
     <ClCompile Include="src\audio_engine.cpp" />
+    <ClCompile Include="src\spectrum_analyzer.cpp" />
+    <ClCompile Include="src\spectrum_fft.cpp" />
     <ClCompile Include="src\wav_file_writer.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\vad\audio_engine.hpp" />
     <ClInclude Include="src\audio_ring_buffer.hpp" />
+    <ClInclude Include="src\spectrum_fft.hpp" />
     <ClInclude Include="src\wav_file_writer.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

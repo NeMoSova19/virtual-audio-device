@@ -29,5 +29,14 @@
     <ClInclude Include="src\audio_ring_buffer.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClCompile Include="src\spectrum_analyzer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\spectrum_fft.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClInclude Include="src\spectrum_fft.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

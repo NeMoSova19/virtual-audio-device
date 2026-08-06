@@ -66,9 +66,11 @@
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\main_window.cpp" />
+    <ClCompile Include="src\spectrum_widget.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\main_window.hpp" />
+    <ClInclude Include="include\spectrum_widget.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\audio_engine\VirtualAudioEngine.vcxproj">

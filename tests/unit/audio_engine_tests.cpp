@@ -3,9 +3,13 @@
 #include <vad/audio_engine.hpp>
 
 #include "audio_ring_buffer.hpp"
+#include "spectrum_fft.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
+#include <numbers>
 
 namespace {
 
@@ -56,6 +60,17 @@ int wmain() {
     expect(
         session.stop(recording_report) == S_FALSE,
         L"stopping an idle continuous recording is a no-op");
+
+    vad::audio::LoopbackSpectrumAnalyzer analyzer;
+    vad::audio::SpectrumSnapshot spectrum_snapshot;
+    expect(
+        analyzer.start(L"", 0) == E_INVALIDARG,
+        L"spectrum analyzer rejects an invalid band count");
+    expect(
+        SUCCEEDED(analyzer.get_snapshot(spectrum_snapshot)) &&
+            spectrum_snapshot.result == E_PENDING,
+        L"idle spectrum analyzer exposes a pending empty snapshot");
+    analyzer.stop();
 
     vad::audio::detail::AudioRingBuffer ring;
     expect(
@@ -108,6 +123,33 @@ int wmain() {
         ring.pop(silence.data(), 2) == 2 &&
             silence == std::array<BYTE, 4>{0, 0, 0, 0},
         L"explicit silence is zero-filled");
+
+    vad::audio::detail::SpectrumFft spectrum;
+    expect(
+        spectrum.initialize(0, 48) == E_INVALIDARG,
+        L"FFT rejects an invalid sample rate");
+    expect(
+        SUCCEEDED(spectrum.initialize(48'000, 48)),
+        L"FFT initializes for a 48 kHz stream");
+    bool spectrum_ready = false;
+    constexpr float test_frequency = 1'000.0F;
+    for (std::uint32_t index = 0;
+         index < vad::audio::detail::SpectrumFft::frame_size;
+         ++index) {
+        const float sample = 0.5F * std::sin(
+            2.0F * std::numbers::pi_v<float> * test_frequency *
+            static_cast<float>(index) / 48'000.0F);
+        spectrum_ready = spectrum.push(sample) || spectrum_ready;
+    }
+    const auto spectrum_levels = spectrum.levels();
+    const auto dominant = static_cast<std::uint32_t>(std::distance(
+        spectrum_levels.begin(),
+        std::max_element(spectrum_levels.begin(), spectrum_levels.end())));
+    const float dominant_frequency = spectrum.band_center_frequency(dominant);
+    expect(spectrum_ready, L"FFT publishes a complete spectrum frame");
+    expect(
+        std::abs(dominant_frequency - test_frequency) < 250.0F,
+        L"FFT identifies a 1 kHz test tone in the expected logarithmic band");
 
     vad::audio::LoopbackMetrics metrics;
     expect(!vad::audio::loopback_is_stable(metrics), L"empty metrics are not stable");
