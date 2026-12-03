@@ -1,0 +1,54 @@
+name: Windows user mode
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check patch whitespace and configuration syntax
+        shell: pwsh
+        run: |
+          git diff --check HEAD~1 HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($script in (git ls-files '*.ps1')) {
+              $parseErrors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile(
+                  (Join-Path $PWD $script), [ref]$null, [ref]$parseErrors)
+              if ($parseErrors) { throw "Invalid PowerShell syntax in $script" }
+          }
+          foreach ($project in (git ls-files '*.[vV][cC][xX][pP][rR][oO][jJ]' '*.props' '*.targets')) {
+              [void][xml](Get-Content -LiteralPath $project -Raw)
+          }
+      - name: Install Qt Base
+        id: qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.10.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: false
+      - name: Build and test
+        shell: pwsh
+        env:
+          VADQtRoot: ${{ steps.qt.outputs.qt-root-dir }}
+          VAD_CONFIGURATION: ${{ matrix.configuration }}
+        run: |
+          ./scripts/build-user-mode.ps1 -Target UserMode -Configuration $env:VAD_CONFIGURATION -WindowsSdkVersion 10.0.26100.0 -RunTests

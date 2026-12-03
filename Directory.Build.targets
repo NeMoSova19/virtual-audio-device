@@ -4,5 +4,6 @@
     <Error Condition="'$(VADQtRoot)' == ''" Text="Qt not found. Set VADQtRoot to the Qt 6 MSVC x64 directory." />
     <Error Condition="!Exists('$(VADQtRoot)\include\QtCore\qglobal.h')" Text="VADQtRoot does not contain Qt headers: $(VADQtRoot)" />
     <Error Condition="!Exists('$(VADQtRoot)\lib\Qt6Core.lib')" Text="VADQtRoot does not contain Qt MSVC libraries: $(VADQtRoot)" />
+    <Error Condition="'$(Configuration)' == 'Debug' and !Exists('$(VADQtRoot)\lib\Qt6Cored.lib')" Text="Debug builds require the Qt MSVC debug libraries in VADQtRoot." />
   </Target>
 </Project>

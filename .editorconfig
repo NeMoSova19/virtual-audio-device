@@ -11,7 +11,7 @@ indent_size = 4
 [*.{md,yml,yaml,json}]
 indent_size = 2
 
-[*.{sln,vcxproj,vcxproj.filters,props,targets,cpp,h,hpp,inx,inf,rc}]
+[*.{sln,vcxproj,vcxproj.filters,VcxProj,VcxProj.Filters,props,targets,cpp,h,hpp,inx,inf,rc,ps1,bat}]
 end_of_line = crlf
 
 [Makefile]

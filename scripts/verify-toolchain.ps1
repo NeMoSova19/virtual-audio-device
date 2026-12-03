@@ -1,10 +1,13 @@
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
-    [string]$QtRoot = "$env:LOCALAPPDATA\Qt\6.10.3\msvc2022_64"
+    [string]$QtRoot = $env:VADQtRoot
 )
 
 $ErrorActionPreference = "Stop"
+if (!$QtRoot) {
+    $QtRoot = Join-Path $env:LOCALAPPDATA 'Qt/6.10.3/msvc2022_64'
+}
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"

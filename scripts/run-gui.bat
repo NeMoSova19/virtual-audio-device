@@ -3,7 +3,8 @@ setlocal
 
 set "VAD_ROOT=%~dp0.."
 set "VAD_APP=%VAD_ROOT%\out\Release\x64\VirtualAudioApp.exe"
-set "QT_ROOT=%LOCALAPPDATA%\Qt\6.10.3\msvc2022_64"
+set "QT_ROOT=%VADQtRoot%"
+if not defined QT_ROOT set "QT_ROOT=%LOCALAPPDATA%\Qt\6.10.3\msvc2022_64"
 
 if not exist "%VAD_APP%" (
     echo VirtualAudioApp.exe was not found:

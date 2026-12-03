@@ -29,8 +29,8 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <OutDir>$(SolutionDir)out\$(Configuration)\$(Platform)\</OutDir>
-    <IntDir>$(SolutionDir)out\intermediate\$(ProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <OutDir>$(VADRepositoryRoot)out\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(VADRepositoryRoot)out\obj\$(ProjectName)\$(Configuration)\$(Platform)\</IntDir>
     <TargetName>QtCompatibilitySmoke</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
