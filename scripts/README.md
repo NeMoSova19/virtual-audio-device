@@ -1,5 +1,8 @@
 # Scripts
 
+- `build-user-mode.ps1` builds the user-mode projects with MSBuild and can run
+  the automated tests. It uses the SDK and optionally Qt, depending on the target.
+
 Доступно сейчас:
 
 - `verify-toolchain.ps1` — проверка Visual Studio/WDK/Qt, сборка решения и запуск Qt smoke-test.

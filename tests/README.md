@@ -6,3 +6,18 @@
 - `toolchain/` — минимальные проекты для проверки совместимости MSVC, SDK/WDK и Qt.
 
 Тестовые аудиофайлы и дампы не хранятся в Git.
+
+## Running tests
+
+Run `./scripts/build-user-mode.ps1 -Target Tests -RunTests` for FFT, ring-buffer
+and WAV writer checks, device lifecycle, IPC protocol and local named-pipe
+round-trip checks, plus validation of the IPC probe's mutation guard. Build
+with `-Target UserMode -RunTests` for the additional offscreen Qt smokes.
+Use both `-Configuration Debug` and `-Configuration Release`. Close the running
+GUI through its tray menu before running the GUI smoke on the same Windows session.
+
+Hosted CI runs these user-mode checks. Real playback capture requires a Windows
+render endpoint and an interactive audio session. The SCM round-trip requires
+an installed service. WaveRT/PnP testing requires a trusted signed package and
+a dedicated Windows test machine. Use locally generated audio or silence and
+keep recordings outside the repository.
