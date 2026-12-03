@@ -4,11 +4,11 @@
 |---|---|
 | Репозиторий | `microsoft/Windows-driver-samples` |
 | Исходная ревизия | `ef7c3074748ab05726c3a9161d3256118efd76e2` |
-| Исходный пример | `audio/SimpleAudioSample` |
+| Исходный пример | `audio/simpleaudiosample` |
 | Официальный источник | <https://github.com/microsoft/Windows-driver-samples> |
 | Лицензия | Microsoft Public License (MS-PL), см. [LICENSE](LICENSE) |
 
-В проект скопированы исходники `Source/` и WDK package project из Simple Audio Sample. Это не Git submodule: локальная копия намеренно минимизирована и изменяется вместе с проектом.
+В проект скопированы исходники `Source/` и WDK package project из Simple Audio Sample. Локальная копия в `driver/VirtualAudioDriver/` и `driver/package/` изменяется вместе с проектом и распространяется по MS-PL. Зависимости и границы основной лицензии описаны в [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
 
 Основные изменения относительно исходной ревизии:
 

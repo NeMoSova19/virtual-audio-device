@@ -2,7 +2,9 @@
 
 Внешние исходники фиксируются точной ревизией, официальным источником, лицензией, назначением и локальными изменениями.
 
-Сейчас используется:
+Полный перечень, включая внешние инструменты и Qt, находится в [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+В репозиторий включены исходники:
 
 - [Microsoft Windows Driver Samples](windows-driver-samples/README.md) — минимальная основа WaveRT-драйвера, Microsoft Public License (MS-PL).
 
