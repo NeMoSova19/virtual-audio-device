@@ -106,7 +106,10 @@ HRESULT WavFileWriter::write_audio(
     if (!silent && data == nullptr) {
         return E_POINTER;
     }
-    if (data_bytes_ + byte_count > std::numeric_limits<std::uint32_t>::max()) {
+    const std::uint64_t total_data_bytes = data_bytes_ + byte_count;
+    const std::uint64_t riff_size = data_size_offset_ + sizeof(std::uint32_t) - 8 +
+        total_data_bytes + (total_data_bytes & 1U);
+    if (riff_size > std::numeric_limits<std::uint32_t>::max()) {
         return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
     }
 
@@ -138,19 +141,21 @@ HRESULT WavFileWriter::finalize() noexcept {
         return S_FALSE;
     }
 
-    LARGE_INTEGER end_position{};
-    if (!SetFilePointerEx(file_, {}, &end_position, FILE_CURRENT)) {
-        return HRESULT_FROM_WIN32(GetLastError());
+    const std::uint64_t data_end = data_size_offset_ + sizeof(std::uint32_t) + data_bytes_;
+    const bool needs_padding = (data_bytes_ & 1U) != 0;
+    HRESULT result = seek(data_end);
+    if (SUCCEEDED(result) && needs_padding) {
+        constexpr BYTE padding = 0;
+        result = write_all(&padding, 1);
     }
-    if (end_position.QuadPart < 8 ||
-        static_cast<std::uint64_t>(end_position.QuadPart - 8) >
-            std::numeric_limits<std::uint32_t>::max()) {
-        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+    if (SUCCEEDED(result) && !SetEndOfFile(file_)) {
+        result = HRESULT_FROM_WIN32(GetLastError());
     }
-
-    HRESULT result = seek(riff_size_offset_);
     if (SUCCEEDED(result)) {
-        result = write_u32(static_cast<std::uint32_t>(end_position.QuadPart - 8));
+        result = seek(riff_size_offset_);
+    }
+    if (SUCCEEDED(result)) {
+        result = write_u32(static_cast<std::uint32_t>(data_end + needs_padding - 8));
     }
     if (SUCCEEDED(result)) {
         result = seek(data_size_offset_);

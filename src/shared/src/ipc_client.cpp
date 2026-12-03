@@ -137,7 +137,10 @@ ClientResult Client::transact(
         return result;
     }
 
-    result.transport_result = write_request(pipe, request, timeout_ms);
+    DWORD read_mode = PIPE_READMODE_MESSAGE;
+    result.transport_result = SetNamedPipeHandleState(pipe, &read_mode, nullptr, nullptr)
+        ? write_request(pipe, request, timeout_ms)
+        : HRESULT_FROM_WIN32(GetLastError());
     if (SUCCEEDED(result.transport_result)) {
         result.transport_result = read_response(pipe, result.response, timeout_ms);
     }

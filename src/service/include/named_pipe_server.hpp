@@ -45,7 +45,8 @@ private:
     [[nodiscard]] HRESULT wait_for_io(
         HANDLE pipe,
         OVERLAPPED& overlapped,
-        DWORD& transferred) const noexcept;
+        DWORD& transferred,
+        DWORD timeout_ms) const noexcept;
 
     PCWSTR pipe_name_;
     HANDLE stop_event_{nullptr};

@@ -1,5 +1,6 @@
 #include <Windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -31,8 +32,49 @@ public:
             vad::DeviceState::active);
     }
 
-    int call_count{0};
+    std::atomic<int> call_count{0};
 };
+
+void expect_idle_connection_to_close(const wchar_t* const pipe_name) {
+    const HANDLE pipe = CreateFileW(
+        pipe_name,
+        FILE_READ_DATA | SYNCHRONIZE,
+        0,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+        nullptr);
+    expect(pipe != INVALID_HANDLE_VALUE, L"idle test pipe connected");
+    if (pipe == INVALID_HANDLE_VALUE) {
+        return;
+    }
+
+    OVERLAPPED operation{};
+    operation.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    expect(operation.hEvent != nullptr, L"idle test event created");
+    if (operation.hEvent != nullptr) {
+        char unused{};
+        DWORD received = 0;
+        DWORD error = ERROR_SUCCESS;
+        if (!ReadFile(pipe, &unused, sizeof(unused), &received, &operation)) {
+            error = GetLastError();
+            if (error == ERROR_IO_PENDING) {
+                if (WaitForSingleObject(operation.hEvent, 6'000) == WAIT_OBJECT_0) {
+                    error = GetOverlappedResult(pipe, &operation, &received, FALSE)
+                        ? ERROR_SUCCESS : GetLastError();
+                } else {
+                    CancelIoEx(pipe, &operation);
+                    static_cast<void>(GetOverlappedResult(pipe, &operation, &received, TRUE));
+                    error = ERROR_TIMEOUT;
+                }
+            }
+        }
+        expect(error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED,
+            L"server disconnects idle client without a request");
+        CloseHandle(operation.hEvent);
+    }
+    CloseHandle(pipe);
+}
 
 void protocol_validation() {
     const auto request = vad::ipc::make_request(vad::ipc::Command::enable, 42);
@@ -112,6 +154,8 @@ void named_pipe_round_trip() {
         return;
     }
 
+    expect_idle_connection_to_close(pipe_name.c_str());
+    expect(handler.call_count == 0, L"idle connection did not reach handler");
     vad::ipc::Client client{pipe_name.c_str()};
     const auto request = vad::ipc::make_request(vad::ipc::Command::status, 1001);
     const auto result = client.transact(request);

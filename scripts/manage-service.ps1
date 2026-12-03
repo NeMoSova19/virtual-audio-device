@@ -24,7 +24,7 @@ function Assert-VadServiceRegistration {
     $registeredService = Get-CimInstance -ClassName Win32_Service -Filter "Name='$serviceName'"
     $expectedPath = '"' + $installedExecutable + '"'
 
-    if ($registeredService.PathName -ne $expectedPath -and $registeredService.PathName -ne $installedExecutable) {
+    if ($registeredService.PathName -ne $expectedPath) {
         throw "Unexpected BinaryPathName: $($registeredService.PathName)"
     }
     if ($registeredService.StartName -ne "LocalSystem") {
@@ -32,6 +32,15 @@ function Assert-VadServiceRegistration {
     }
     if ($registeredService.StartMode -ne "Manual") {
         throw "Unexpected service start mode: $($registeredService.StartMode)"
+    }
+}
+
+function Assert-VadInstallPath {
+    foreach ($path in @((Split-Path -Parent $installDirectory), $installDirectory, $installedExecutable)) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to use a redirected service install path."
+        }
     }
 }
 
@@ -49,6 +58,7 @@ function Wait-VadServiceStatus {
 
 switch ($Action) {
     "Install" {
+        Assert-VadInstallPath
         if (-not (Test-Path -LiteralPath $sourceExecutable -PathType Leaf)) {
             throw "Build the service first. File not found: $sourceExecutable"
         }
@@ -65,7 +75,19 @@ switch ($Action) {
         }
 
         New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
-        Copy-Item -LiteralPath $sourceExecutable -Destination $installedExecutable -Force
+        # Replace the directory entry instead of overwriting an existing file
+        # that could have another hard link.
+        $stagedExecutable = Join-Path $installDirectory ([IO.Path]::GetRandomFileName())
+        try {
+            [IO.File]::Copy($sourceExecutable, $stagedExecutable, $false)
+            if ([IO.File]::Exists($installedExecutable)) {
+                [IO.File]::Replace($stagedExecutable, $installedExecutable, $null)
+            } else {
+                [IO.File]::Move($stagedExecutable, $installedExecutable)
+            }
+        } finally {
+            [IO.File]::Delete($stagedExecutable)
+        }
 
         if (-not $existingService) {
             New-Service `
@@ -84,6 +106,8 @@ switch ($Action) {
     }
 
     "Start" {
+        Assert-VadInstallPath
+        Assert-VadServiceRegistration
         Start-Service -Name $serviceName
         $service = Wait-VadServiceStatus -Status Running
         Write-Host "$($service.Name): $($service.Status)"
@@ -94,6 +118,7 @@ switch ($Action) {
         if (-not $service) {
             throw "Service is not installed: $serviceName"
         }
+        Assert-VadServiceRegistration
         if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
             Stop-Service -Name $serviceName
             $service = Wait-VadServiceStatus -Status Stopped
@@ -119,7 +144,11 @@ switch ($Action) {
     }
 
     "Uninstall" {
+        Assert-VadInstallPath
         $service = Get-VadService
+        if ($service) {
+            Assert-VadServiceRegistration
+        }
         if ($service -and $service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
             Stop-Service -Name $serviceName
             Wait-VadServiceStatus -Status Stopped | Out-Null

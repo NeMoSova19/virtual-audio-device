@@ -5,6 +5,8 @@
 namespace vad::service {
 namespace {
 
+constexpr DWORD client_io_timeout_ms = 2'000;
+
 constexpr PCWSTR pipe_security_sddl =
     L"D:P"
     L"(D;;GA;;;NU)"
@@ -176,7 +178,9 @@ HANDLE NamedPipeServer::create_pipe() const noexcept {
         5'000,
         &security_attributes);
 
+    const DWORD pipe_error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
     LocalFree(security_descriptor);
+    SetLastError(pipe_error);
     return pipe;
 }
 
@@ -253,7 +257,8 @@ bool NamedPipeServer::authorize_client(const HANDLE pipe) const noexcept {
     }
 
     if (!RevertToSelf()) {
-        return false;
+        // Continuing would leave the service worker under the client's token.
+        ExitProcess(ERROR_CANNOT_IMPERSONATE);
     }
 
     return authorized;
@@ -276,7 +281,7 @@ HRESULT NamedPipeServer::connect_client(
     }
 
     DWORD transferred = 0;
-    return wait_for_io(pipe, overlapped, transferred);
+    return wait_for_io(pipe, overlapped, transferred, INFINITE);
 }
 
 HRESULT NamedPipeServer::read_request(
@@ -291,7 +296,8 @@ HRESULT NamedPipeServer::read_request(
             return HRESULT_FROM_WIN32(error);
         }
 
-        const HRESULT wait_result = wait_for_io(pipe, overlapped, transferred);
+        const HRESULT wait_result = wait_for_io(
+            pipe, overlapped, transferred, client_io_timeout_ms);
         if (FAILED(wait_result)) {
             return wait_result;
         }
@@ -314,7 +320,8 @@ HRESULT NamedPipeServer::write_response(
             return HRESULT_FROM_WIN32(error);
         }
 
-        const HRESULT wait_result = wait_for_io(pipe, overlapped, transferred);
+        const HRESULT wait_result = wait_for_io(
+            pipe, overlapped, transferred, client_io_timeout_ms);
         if (FAILED(wait_result)) {
             return wait_result;
         }
@@ -328,18 +335,14 @@ HRESULT NamedPipeServer::write_response(
 HRESULT NamedPipeServer::wait_for_io(
     const HANDLE pipe,
     OVERLAPPED& overlapped,
-    DWORD& transferred) const noexcept {
+    DWORD& transferred,
+    const DWORD timeout_ms) const noexcept {
     const HANDLE wait_handles[] = {stop_event_, overlapped.hEvent};
-    const DWORD wait_result = WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE);
-    if (wait_result == WAIT_OBJECT_0) {
-        CancelIoEx(pipe, &overlapped);
-        static_cast<void>(GetOverlappedResult(pipe, &overlapped, &transferred, TRUE));
-        return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
-    }
+    const DWORD wait_result = WaitForMultipleObjects(2, wait_handles, FALSE, timeout_ms);
     if (wait_result != WAIT_OBJECT_0 + 1) {
         const DWORD wait_error = wait_result == WAIT_FAILED
             ? GetLastError()
-            : ERROR_GEN_FAILURE;
+            : wait_result == WAIT_TIMEOUT ? ERROR_TIMEOUT : ERROR_OPERATION_ABORTED;
         CancelIoEx(pipe, &overlapped);
         static_cast<void>(GetOverlappedResult(pipe, &overlapped, &transferred, TRUE));
         return HRESULT_FROM_WIN32(wait_error);

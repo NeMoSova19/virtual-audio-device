@@ -4,11 +4,13 @@
 
 #include "audio_ring_buffer.hpp"
 #include "spectrum_fft.hpp"
+#include "wav_file_writer.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <numbers>
 
 namespace {
@@ -22,9 +24,50 @@ void expect(const bool condition, const wchar_t* const message) {
     }
 }
 
+void wav_writer_contract() {
+    wchar_t temp_directory[MAX_PATH]{};
+    wchar_t output[MAX_PATH]{};
+    const DWORD length = GetTempPathW(MAX_PATH, temp_directory);
+    if (length == 0 || length >= MAX_PATH ||
+        !GetTempFileNameW(temp_directory, L"vad", 0, output)) {
+        expect(false, L"WAV test creates a temporary path");
+        return;
+    }
+    WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, 8'000, 8'000, 1, 8, 0};
+    {
+        vad::audio::detail::WavFileWriter writer;
+        expect(writer.open(output, &format) == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS),
+            L"WAV writer preserves existing files");
+        if (!DeleteFileW(output)) {
+            expect(false, L"WAV test frees its temporary file name");
+            return;
+        }
+        expect(SUCCEEDED(writer.open(output, &format)), L"WAV writer opens a new file");
+        expect(writer.write_audio(nullptr, std::numeric_limits<std::uint32_t>::max(), true) ==
+            HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE), L"RIFF limit includes headers and padding");
+        const BYTE sample = 128;
+        expect(SUCCEEDED(writer.write_audio(&sample, 1, false)), L"WAV writer appends a sample");
+        expect(SUCCEEDED(writer.finalize()), L"WAV writer finalizes an odd-byte data chunk");
+    }
+    const HANDLE file = CreateFileW(
+        output, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        std::array<BYTE, 47> bytes{};
+        DWORD read = 0;
+        expect(ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) &&
+            read == 46 && bytes[4] == 38 && bytes[40] == 1 && bytes[44] == 128 && bytes[45] == 0,
+            L"WAV padding contributes to RIFF length but not data chunk length");
+        CloseHandle(file);
+    } else {
+        expect(false, L"WAV test can read the finalized file");
+    }
+    expect(DeleteFileW(output) != FALSE, L"WAV test removes its own fixture");
+}
+
 }  // namespace
 
 int wmain() {
+    wav_writer_contract();
     vad::audio::BaselineReport report;
     expect(
         vad::audio::run_default_loopback_baseline(0, report) == E_INVALIDARG,
