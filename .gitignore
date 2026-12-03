@@ -37,6 +37,15 @@ ARM64/
 *.cat
 *.cer
 *.pfx
+*.p12
+*.p7b
+*.p7c
+*.pem
+*.key
+*.crt
+*.der
+*.jks
+*.keystore
 *.pvk
 *.spc
 *.hlkx
@@ -61,6 +70,31 @@ recordings/
 logs/
 crashdumps/
 *.dmp
+*.log
+*.etl
+*.evtx
+*.wprp.user
+*.flac
+*.mp3
+*.m4a
+*.ogg
+*.opus
+*.aif
+*.aiff
+*.wma
+
+# Local credentials, configurations, and private review material
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+Directory.Build.local.props
+*.jsonl
+*.bundle
+audit-private/
+docs/reports/local/
+docs/reports/assets/local/
 
 # Editors and operating system
 .idea/
